@@ -1,0 +1,17 @@
+# Secrets: device token, bind/BLE keys, per-session keys
+laser_keys.json
+laser_keys.backup-*.json
+session_keys.json
+
+# Raw BLE captures
+*.log
+
+# Not part of this repo
+room_mapper.py
+room_mapper.html
+.claude/
+
+__pycache__/
+*.pyc
+.venv/
+venv/
