@@ -1,0 +1,1101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Room Mapper</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2f6fde">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<style>
+:root{
+  --bg:#f6f5f2;--surface:#ffffff;--surface2:#efede8;--text:#1d1d1b;--muted:#6b6a65;--border:#dcd9d2;
+  --accent:#2f6fde;--accent-ink:#fff;--wall:#2a2a28;--floor:#e9e3d6;--door:#b5651d;--window:#2b8fd6;
+  --danger:#c8372d;--ok:#2e8b57;--warn:#c98a12;--sel:#e0533a;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#161615;--surface:#201f1d;--surface2:#2a2926;--text:#ecebe7;--muted:#9c9a93;--border:#3a3935;
+  --accent:#6b9cf0;--accent-ink:#0d1420;--wall:#e8e6e0;--floor:#34302a;--door:#e0904a;--window:#5cb3f0;
+  --danger:#ef6b60;--ok:#5cc28a;--warn:#e6b347;--sel:#ff7a5c;
+}}
+:root[data-theme="dark"]{
+  --bg:#161615;--surface:#201f1d;--surface2:#2a2926;--text:#ecebe7;--muted:#9c9a93;--border:#3a3935;
+  --accent:#6b9cf0;--accent-ink:#0d1420;--wall:#e8e6e0;--floor:#34302a;--door:#e0904a;--window:#5cb3f0;
+  --danger:#ef6b60;--ok:#5cc28a;--warn:#e6b347;--sel:#ff7a5c;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+input,select{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:5px 7px;min-width:0}
+input[type=number]{width:86px}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--surface)}
+header h1{font-size:17px;margin:0 auto 0 0}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.pill::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--muted)}
+.pill.on::before{background:var(--ok)}.pill.busy::before{background:var(--warn)}.pill.err::before{background:var(--danger)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:16px;padding:16px;max-width:1500px;margin:0 auto}
+@media (max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+.viewer{position:sticky;top:16px;align-self:start;background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+@media (max-width:900px){.viewer{position:static}}
+.tabs{display:flex;gap:6px;padding:8px;border-bottom:1px solid var(--border);align-items:center}
+.tabs .sp{margin-left:auto;font-size:13px;color:var(--muted)}
+#plan,#three{height:min(62vh,640px);width:100%}
+@media (max-width:900px){#plan,#three{height:46vh}}
+#plan svg{width:100%;height:100%;display:block;touch-action:manipulation}
+#plan .empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--muted);padding:24px}
+.stats{display:flex;flex-wrap:wrap;gap:4px 18px;padding:10px 14px;border-top:1px solid var(--border);font-size:13px;color:var(--muted)}
+.stats b{color:var(--text);font-weight:600}
+.panel{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px}
+.card h2{font-size:14px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.reading .big{font-size:40px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.reading .big.flash{animation:flash .6s}
+@keyframes flash{from{color:var(--accent)}to{color:var(--text)}}
+.target{margin:4px 0 10px;font-size:14px}
+.target b{color:var(--accent)}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.turnbar{margin:8px 0}
+.turnbar .lbl,.small{font-size:13px;color:var(--muted)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chips button{padding:3px 8px;font-size:13px;font-variant-numeric:tabular-nums}
+.field{display:inline-flex;align-items:center;gap:4px}
+.field label{font-size:12px;color:var(--muted)}
+.aim{padding:3px 7px;font-size:14px;line-height:1}
+.aim.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+input.aimed{outline:2px solid var(--accent)}
+ol#walls{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.wall{border:1px solid var(--border);border-radius:10px;padding:8px;background:var(--surface)}
+.wall.sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel)}
+.wh{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.num{font-weight:650;min-width:22px;height:22px;border-radius:50%;background:var(--surface2);display:inline-grid;place-items:center;font-size:12px}
+.wh .spacer{flex:1}
+.ops{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.op{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 8px;border-radius:8px;background:var(--surface2)}
+.op .t{font-size:13px;font-weight:600}
+.op.door .t{color:var(--door)}.op.window .t{color:var(--window)}
+.icon{padding:3px 8px;font-size:13px}
+.x{color:var(--danger)}
+.closure{font-size:13px;margin-top:8px}
+.closure.ok{color:var(--ok)}.closure.bad{color:var(--warn)}
+details summary{cursor:pointer;font-size:13px;color:var(--muted)}
+#log{font:12px/1.35 ui-monospace,Consolas,monospace;max-height:180px;overflow:auto;white-space:pre-wrap;background:var(--surface2);padding:6px;border-radius:6px;margin-top:6px}
+.grid2{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;margin-top:8px;font-size:13px}
+.grid2 input[type=text]{width:100%}
+.hint{font-size:12px;color:var(--muted);margin-top:6px}
+#three{position:relative}
+#three .msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Room Mapper</h1>
+  <span id="status" class="pill">Laser not connected</span>
+  <button id="btConnect" class="primary">Connect laser</button>
+  <button id="bridgeConnect">Python bridge</button>
+  <button id="installBtn" hidden>Install app</button>
+</header>
+
+<main>
+  <section class="viewer">
+    <div class="tabs">
+      <button data-view="plan" class="on">Plan</button>
+      <button data-view="3d">3D</button>
+      <span class="sp" id="roomTitle"></span>
+    </div>
+    <div id="plan"></div>
+    <div id="three" hidden><div class="msg">Loading 3D…</div></div>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section class="panel">
+    <div class="card reading">
+      <div class="big" id="lastReading">—</div>
+      <div class="target" id="targetLabel"></div>
+      <div class="turnbar">
+        <div class="lbl">Turn at the next corner (walk around the room, wall by wall):</div>
+        <div class="row" id="turnBtns">
+          <button data-turn="-90">↰ Left 90°</button>
+          <button data-turn="0">↑ Straight</button>
+          <button data-turn="90">↱ Right 90°</button>
+          <button data-turn="custom" id="customTurn">Custom…</button>
+        </div>
+      </div>
+      <div class="row">
+        <input id="manual" type="number" step="0.001" min="0" placeholder="Reading in m" style="width:140px">
+        <button id="manualAdd">Add reading</button>
+        <button id="undo">Undo last wall</button>
+      </div>
+      <div class="chips" id="history"></div>
+    </div>
+
+    <div class="card">
+      <h2>Room</h2>
+      <div class="row">
+        <input id="roomName" type="text" style="flex:1;min-width:120px" aria-label="Room name">
+        <span class="field"><label>Ceiling height</label><input type="number" step="0.001" class="m" data-path="height"> m<button class="aim" data-aim="height" title="Next laser reading fills this">◎</button></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Walls</h2>
+      <ol id="walls"></ol>
+      <div class="closure" id="closure"></div>
+      <div class="row" style="margin-top:8px">
+        <button id="fitCorners" title="Adjust the corners you didn't measure, as little as possible, so the room closes">Fit corners</button>
+        <button id="closeRoom" title="Add a final wall from the current end back to the start">Close room</button>
+        <span class="small">Closes within <input id="tol" type="number" step="1" min="0" style="width:60px"> mm automatically</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Export</h2>
+      <div class="row">
+        <button data-export="obj">3D model (.obj)</button>
+        <button data-export="dxf">CAD plan (.dxf)</button>
+        <button data-export="svg">Plan (.svg)</button>
+        <button data-export="json">Save (.json)</button>
+        <button id="importBtn">Open .json</button>
+        <input id="importFile" type="file" accept=".json,application/json" hidden>
+      </div>
+      <label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="incCeiling" checked> Include ceiling in 3D export</label>
+      <div class="hint">OBJ: meters, Y-up; imports into Blender, SketchUp, Fusion, 3ds Max. DXF: millimetres, layers WALLS / DOORS / WINDOWS / DIMS.</div>
+      <div class="row" style="margin-top:10px"><button id="newRoom" class="x">New room</button></div>
+    </div>
+
+    <div class="card">
+      <details id="btSettings">
+        <summary>Laser settings &amp; log</summary>
+        <div class="row" style="margin-top:8px">
+          <button id="pairBtn">Pair laser…</button>
+          <span class="small">Only for a reset laser. This creates a new token here, so you don't need Xiaomi Home.</span>
+        </div>
+        <div id="pairResult" hidden style="margin-top:8px">
+          <div class="small">Paired. The token is saved in this browser. To use it with the Python scripts too, put this in <code>laser_keys.json</code>:</div>
+          <pre id="pairJson" style="font-size:12px;background:var(--surface2);padding:6px;border-radius:6px;overflow:auto;user-select:all"></pre>
+        </div>
+        <div class="grid2">
+          <label for="token">Token</label><input id="token" type="text" placeholder="24 hex chars from laser_keys.json" autocomplete="off" spellcheck="false">
+          <label for="extraSvc">Extra services</label><input id="extraSvc" type="text" placeholder="e.g. fe95, 0000abcd-…" spellcheck="false">
+          <span></span><label class="small"><input type="checkbox" id="xiaomiOnly"> Only list devices that look like Xiaomi in the picker</label>
+        </div>
+        <div class="hint">The token is stored only in this browser. Web Bluetooth needs Chrome or Edge (desktop or Android) on https:// or localhost. Otherwise run <code>bridge.py</code> and use “Python bridge”.</div>
+        <div id="log"></div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+// ---------- helpers ----------
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const m3 = mm => (mm / 1000).toFixed(3);
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+function log(...a){
+  const el = $('#log'); const t = new Date().toLocaleTimeString();
+  el.textContent += `${t} ${a.join(' ')}\n`; el.scrollTop = el.scrollHeight;
+  console.log('[laser]', ...a);
+}
+
+// ---------- state ----------
+const DEFAULTS = {
+  door:   { width: 830,  height: 2010, sill: 0 },
+  window: { width: 1200, height: 1200, sill: 900 },
+  opening:{ width: 900,  height: 2100, sill: 0 },
+};
+function newRoom(){ return { name: 'Room', height: 2500, walls: [] }; }
+let room = store.get('roomMapper.room', null) || newRoom();
+let settings = Object.assign({ token: '', extraSvc: '', xiaomiOnly: false, tol: 50, nextTurn: 90, ceiling: true },
+                             store.get('roomMapper.settings', {}));
+let target = null;     // path string, or null = "new wall"
+let selected = -1;
+let history = [];
+let view = 'plan';
+let uid = Date.now();
+
+function save(){ store.set('roomMapper.room', room); }
+function saveSettings(){ store.set('roomMapper.settings', settings); }
+function getPath(p){ return p.split('.').reduce((o, k) => o?.[k], room); }
+function setPath(p, v){ const ks = p.split('.'); const last = ks.pop(); ks.reduce((o, k) => o[k], room)[last] = v; }
+function pathLabel(p){
+  if (p === 'height') return 'ceiling height';
+  const k = p.split('.');
+  if (k.length === 3) return k[2] === 'diag' ? `diagonal: start of wall ${+k[1]} → end of wall ${+k[1] + 1}` : `wall ${+k[1] + 1} length`;
+  const o = getPath(k.slice(0, 4).join('.'));
+  const nm = { offset: 'distance from wall start', width: 'width', height: 'height', sill: 'sill height' }[k[4]];
+  return `wall ${+k[1] + 1} ${o?.type || 'opening'} ${nm}`;
+}
+
+// ---------- geometry ----------
+// Corner angle from a measured diagonal: start of the previous wall -> end of this wall.
+// Law of cosines gives the inside angle; the turn direction (left/right) comes from w.turn.
+function diagAngle(r, i){
+  const w = r.walls[i], p = r.walls[i - 1];
+  if (!p || !(w.diag > 0)) return null;
+  const a = p.length, b = w.length, d = w.diag;
+  if (!(a > 0 && b > 0) || d >= a + b || d <= Math.abs(a - b)) return null;   // impossible triangle
+  return Math.acos((a * a + b * b - d * d) / (2 * a * b)) * 180 / Math.PI;      // inside angle, 0..180
+}
+function effTurn(r, i){
+  if (i === 0) return 0;
+  const w = r.walls[i], th = diagAngle(r, i);
+  if (th == null) return +w.turn || 0;
+  return (+w.turn < 0 ? -1 : 1) * (180 - th);
+}
+const cornerFree = (r, i) => i > 0 && diagAngle(r, i) == null;
+function geometry(r = room){
+  let x = 0, y = 0, h = 0;
+  const pts = [[0, 0]], segs = [];
+  r.walls.forEach((w, i) => {
+    if (i > 0) h -= effTurn(r, i);           // positive turn = right (clockwise)
+    const rad = h * Math.PI / 180, dx = Math.cos(rad), dy = Math.sin(rad);
+    x += dx * w.length; y += dy * w.length;
+    pts.push([x, y]);
+  });
+  const gap = Math.hypot(x, y);
+  const n = r.walls.length;
+  const snapped = n >= 3 && gap <= Math.max(settings.tol, 0.5);
+  const poly = snapped ? pts.slice(0, -1) : pts.slice();
+  // edges of the closed outline: one per wall, plus an implicit closing edge if the room is open
+  const edges = [];
+  if (poly.length >= 2) {
+    const m = snapped ? poly.length : (n >= 2 && gap > 0.5 ? poly.length : poly.length - 1);
+    for (let i = 0; i < m; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.5) continue;
+      edges.push({ a, b, len, dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len], wall: r.walls[i] || null, index: i });
+    }
+  }
+  let area = 0;
+  for (let i = 0; i < poly.length; i++) { const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length]; area += x1 * y2 - x2 * y1; }
+  area /= 2;
+  return { pts, poly, edges, gap, snapped, area, heading: h, end: [x, y], closedOk: snapped || (n >= 2 && gap <= 0.5) };
+}
+const outward = (e, area) => area > 0 ? [e.dir[1], -e.dir[0]] : [-e.dir[1], e.dir[0]];
+const inward = (e, area) => { const o = outward(e, area); return [-o[0], -o[1]]; };
+
+function wallPieces(L, H, openings){
+  const cl = (v, a, b) => Math.max(a, Math.min(b, v));
+  const ops = (openings || []).map(o => ({
+    u0: cl(+o.offset, 0, L), u1: cl(+o.offset + +o.width, 0, L),
+    v0: cl(+o.sill || 0, 0, H), v1: cl((+o.sill || 0) + +o.height, 0, H)
+  })).filter(o => o.u1 > o.u0 && o.v1 > o.v0);
+  const us = [...new Set([0, L, ...ops.flatMap(o => [o.u0, o.u1])])].sort((a, b) => a - b);
+  const pieces = [];
+  for (let k = 0; k < us.length - 1; k++) {
+    const u0 = us[k], u1 = us[k + 1]; if (u1 - u0 < 0.5) continue;
+    const mid = (u0 + u1) / 2;
+    const cov = ops.filter(o => o.u0 <= mid && o.u1 >= mid).map(o => [o.v0, o.v1]).sort((a, b) => a[0] - b[0]);
+    let v = 0;
+    for (const [a, b] of cov) { if (a > v) pieces.push([u0, u1, v, a]); v = Math.max(v, b); }
+    if (v < H) pieces.push([u0, u1, v, H]);
+  }
+  return pieces;
+}
+
+function newell(f){
+  const n = [0, 0, 0];
+  for (let i = 0; i < f.length; i++) {
+    const c = f[i], d = f[(i + 1) % f.length];
+    n[0] += (c[1] - d[1]) * (c[2] + d[2]); n[1] += (c[2] - d[2]) * (c[0] + d[0]); n[2] += (c[0] - d[0]) * (c[1] + d[1]);
+  }
+  return n;
+}
+const orient = (f, want) => { const n = newell(f); return n[0] * want[0] + n[1] * want[1] + n[2] * want[2] < 0 ? f.slice().reverse() : f; };
+
+// Mesh in meters, Y up. Plan (x, y) -> 3D (x, h, -y). All faces point into the room.
+function buildMesh(ceiling = true){
+  const g = geometry();
+  if (g.edges.length < 3) return null;
+  const H = room.height;
+  const to3 = (x, y, h) => [x / 1000, h / 1000, -y / 1000];
+  const groups = [];
+  groups.push({ name: 'floor', kind: 'floor', faces: [orient(g.poly.map(p => to3(p[0], p[1], 0)), [0, 1, 0])] });
+  if (ceiling) groups.push({ name: 'ceiling', kind: 'ceiling', faces: [orient(g.poly.map(p => to3(p[0], p[1], H)), [0, -1, 0])] });
+  g.edges.forEach((e, i) => {
+    const [dx, dy] = e.dir, inw = inward(e, g.area), n3 = [inw[0], 0, -inw[1]];
+    const faces = wallPieces(e.len, H, e.wall?.openings).map(([u0, u1, v0, v1]) => {
+      const P = (u, v) => to3(e.a[0] + dx * u, e.a[1] + dy * u, v);
+      return orient([P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)], n3);
+    });
+    groups.push({ name: e.wall ? `wall_${i + 1}` : 'wall_closing', kind: 'wall', faces });
+  });
+  return groups;
+}
+
+// ---------- plan SVG ----------
+function planSVG(opts){
+  const { pal, forExport } = opts;
+  const g = geometry();
+  const P = ([x, y]) => [x, -y];
+  const all = g.pts.map(P);
+  let minX = Math.min(...all.map(p => p[0])), maxX = Math.max(...all.map(p => p[0]));
+  let minY = Math.min(...all.map(p => p[1])), maxY = Math.max(...all.map(p => p[1]));
+  const size = Math.max(maxX - minX, maxY - minY, 1000);
+  const pad = size * 0.14 + 200;
+  minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+  const W = maxX - minX, Hh = maxY - minY;
+  const fs = size * 0.032 + 40;
+  const sw = forExport ? (w => `stroke-width:${w * size / 300}`) : (w => `stroke-width:${w};vector-effect:non-scaling-stroke`);
+  const f = n => n.toFixed(1);
+  let s = forExport
+    ? `<svg xmlns="http://www.w3.org/2000/svg" width="${f(W / 50)}mm" height="${f(Hh / 50)}mm" viewBox="${f(minX)} ${f(minY)} ${f(W)} ${f(Hh)}" font-family="Helvetica,Arial,sans-serif">`
+      + `<rect x="${f(minX)}" y="${f(minY)}" width="${f(W)}" height="${f(Hh)}" style="fill:#fff"/>`
+    : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(minX)} ${f(minY)} ${f(W)} ${f(Hh)}" font-family="system-ui,sans-serif">`;
+
+  if (g.poly.length >= 3 && g.edges.length >= 3)
+    s += `<polygon points="${g.poly.map(P).map(p => p.map(f).join(',')).join(' ')}" style="fill:${pal.floor}"/>`;
+
+  g.edges.forEach(e => {
+    const a = P(e.a), b = P(e.b);
+    if (!e.wall) { s += `<line x1="${f(a[0])}" y1="${f(a[1])}" x2="${f(b[0])}" y2="${f(b[1])}" style="stroke:${pal.danger};${sw(2)};stroke-dasharray:${forExport ? `${size / 60} ${size / 80}` : '6 5'}"/>`; return; }
+    const isSel = !forExport && e.index === selected;
+    s += `<line class="wl" data-i="${e.index}" x1="${f(a[0])}" y1="${f(a[1])}" x2="${f(b[0])}" y2="${f(b[1])}" style="stroke:${isSel ? pal.sel : pal.wall};${sw(isSel ? 6 : 4)};stroke-linecap:square;cursor:pointer"/>`;
+    if (!forExport) s += `<line class="wl" data-i="${e.index}" x1="${f(a[0])}" y1="${f(a[1])}" x2="${f(b[0])}" y2="${f(b[1])}" style="stroke:transparent;stroke-width:22;vector-effect:non-scaling-stroke;cursor:pointer"/>`;
+    // openings
+    const inw = inward(e, g.area);
+    (e.wall.openings || []).forEach(o => {
+      const o0 = Math.max(0, Math.min(e.len, +o.offset)), o1 = Math.max(0, Math.min(e.len, +o.offset + +o.width));
+      if (o1 <= o0) return;
+      const p0 = [e.a[0] + e.dir[0] * o0, e.a[1] + e.dir[1] * o0], p1 = [e.a[0] + e.dir[0] * o1, e.a[1] + e.dir[1] * o1];
+      const A = P(p0), B = P(p1);
+      const col = o.type === 'window' ? pal.window : o.type === 'door' ? pal.door : pal.muted;
+      s += `<line x1="${f(A[0])}" y1="${f(A[1])}" x2="${f(B[0])}" y2="${f(B[1])}" style="stroke:${pal.bg};${sw(isSel ? 8 : 6)}"/>`;
+      s += `<line x1="${f(A[0])}" y1="${f(A[1])}" x2="${f(B[0])}" y2="${f(B[1])}" style="stroke:${col};${sw(o.type === 'window' ? 3 : 1.5)}"/>`;
+      if (o.type === 'door') {
+        const w = o1 - o0, leaf = P([p0[0] + inw[0] * w, p0[1] + inw[1] * w]);
+        const ux = B[0] - A[0], uy = B[1] - A[1], vx = leaf[0] - A[0], vy = leaf[1] - A[1];
+        const sweep = ux * vy - uy * vx > 0 ? 1 : 0;
+        s += `<line x1="${f(A[0])}" y1="${f(A[1])}" x2="${f(leaf[0])}" y2="${f(leaf[1])}" style="stroke:${col};${sw(1.5)}"/>`;
+        s += `<path d="M${f(B[0])},${f(B[1])} A${f(w)},${f(w)} 0 0 ${sweep} ${f(leaf[0])},${f(leaf[1])}" style="fill:none;stroke:${col};${sw(1)};stroke-dasharray:${forExport ? `${size / 100} ${size / 140}` : '3 3'}"/>`;
+      }
+    });
+  });
+
+  // labels
+  g.edges.forEach(e => {
+    const o = outward(e, g.area);
+    const mx = (e.a[0] + e.b[0]) / 2 + o[0] * fs * 0.9, my = (e.a[1] + e.b[1]) / 2 + o[1] * fs * 0.9;
+    const [X, Y] = P([mx, my]);
+    let ang = Math.atan2(-e.dir[1], e.dir[0]) * 180 / Math.PI;
+    if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+    const lbl = e.wall ? `${e.index + 1}: ${m3(e.wall.length)} m` : `gap ${m3(e.len)} m`;
+    const col = e.wall ? (e.index === selected && !forExport ? pal.sel : pal.text) : pal.danger;
+    s += `<text x="${f(X)}" y="${f(Y)}" transform="rotate(${ang.toFixed(1)} ${f(X)} ${f(Y)})" text-anchor="middle" dominant-baseline="middle" style="font-size:${f(fs)}px;fill:${col};font-weight:600;${forExport ? '' : 'pointer-events:none'}">${esc(lbl)}</text>`;
+  });
+
+  // corners & start marker
+  if (!forExport) {
+    g.pts.forEach((p, i) => { const [X, Y] = P(p); s += `<circle cx="${f(X)}" cy="${f(Y)}" r="${f(fs * (i === 0 ? 0.28 : 0.16))}" style="fill:${i === 0 ? pal.accent : pal.wall}"/>`; });
+    // where the next wall will go
+    const end = P(g.end);
+    const nh = (room.walls.length ? g.heading - settings.nextTurn : 0) * Math.PI / 180;
+    const tip = P([g.end[0] + Math.cos(nh) * size * 0.12, g.end[1] + Math.sin(nh) * size * 0.12]);
+    if (target === null) s += `<line x1="${f(end[0])}" y1="${f(end[1])}" x2="${f(tip[0])}" y2="${f(tip[1])}" style="stroke:${pal.accent};stroke-width:2;vector-effect:non-scaling-stroke;stroke-dasharray:4 4"/>`
+      + `<circle cx="${f(tip[0])}" cy="${f(tip[1])}" r="${f(fs * 0.18)}" style="fill:${pal.accent}"/>`;
+  }
+  if (forExport) {
+    const c = centroid(g.poly);
+    if (c) { const [X, Y] = P(c); s += `<text x="${f(X)}" y="${f(Y)}" text-anchor="middle" style="font-size:${f(fs * 1.2)}px;fill:${pal.text};font-weight:700">${esc(room.name)}</text>`
+      + `<text x="${f(X)}" y="${f(Y + fs * 1.4)}" text-anchor="middle" style="font-size:${f(fs * 0.8)}px;fill:${pal.muted}">${(Math.abs(g.area) / 1e6).toFixed(2)} m² · h ${m3(room.height)} m · 1:50</text>`; }
+  }
+  return s + '</svg>';
+}
+function centroid(poly){
+  if (poly.length < 3) return null;
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0; i < poly.length; i++) { const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length]; const k = x1 * y2 - x2 * y1; a += k; cx += (x1 + x2) * k; cy += (y1 + y2) * k; }
+  if (Math.abs(a) < 1) return null;
+  return [cx / (3 * a), cy / (3 * a)];
+}
+const PAL_UI = { floor: 'var(--floor)', wall: 'var(--wall)', sel: 'var(--sel)', danger: 'var(--danger)', door: 'var(--door)', window: 'var(--window)',
+  muted: 'var(--muted)', bg: 'var(--surface)', text: 'var(--text)', accent: 'var(--accent)' };
+const PAL_EXPORT = { floor: '#f1ece2', wall: '#222', sel: '#222', danger: '#c8372d', door: '#b5651d', window: '#2b8fd6', muted: '#777', bg: '#fff', text: '#222', accent: '#2f6fde' };
+
+// ---------- rendering ----------
+const TURNS = [[90, '↱ R 90°'], [-90, '↰ L 90°'], [0, '↑ straight'], [45, '↱ R 45°'], [-45, '↰ L 45°'], [135, '↱ R 135°'], [-135, '↰ L 135°']];
+function turnSelect(i, v){
+  if (diagAngle(room, i) != null)
+    return `<select data-turn-i="${i}" title="Angle comes from the diagonal; pick the direction"><option value="90" ${+v >= 0 ? 'selected' : ''}>↱ R ${effTurn(room, i) > 0 ? effTurn(room, i).toFixed(1) : ''}° (diag)</option><option value="-90" ${+v < 0 ? 'selected' : ''}>↰ L ${effTurn(room, i) < 0 ? (-effTurn(room, i)).toFixed(1) : ''}° (diag)</option></select>`;
+  let opts = TURNS.map(([d, l]) => `<option value="${d}" ${+v === d ? 'selected' : ''}>${l}</option>`).join('');
+  if (!TURNS.some(([d]) => d === +v)) opts += `<option value="${v}" selected>${v > 0 ? '↱ R' : '↰ L'} ${Math.abs(v)}°</option>`;
+  return `<select data-turn-i="${i}" title="Turn at the corner before this wall">${opts}<option value="custom">Custom…</option></select>`;
+}
+function mfield(path, label){
+  const on = target === path;
+  return `<span class="field">${label ? `<label>${label}</label>` : ''}<input type="number" step="0.001" min="0" class="m ${on ? 'aimed' : ''}" data-path="${path}" value="${m3(getPath(path) || 0)}"><button class="aim ${on ? 'on' : ''}" data-aim="${path}" title="Next laser reading fills this">◎</button></span>`;
+}
+function renderWalls(){
+  const el = $('#walls');
+  if (!room.walls.length) { el.innerHTML = `<li class="small">No walls yet. Stand in a corner, aim along the first wall and take a reading. Each reading adds the next wall.</li>`; return; }
+  el.innerHTML = room.walls.map((w, i) => `
+    <li class="wall ${i === selected ? 'sel' : ''}" data-i="${i}">
+      <div class="wh">
+        <span class="num">${i + 1}</span>
+        ${i === 0 ? '<span class="small">start</span>' : turnSelect(i, w.turn)}
+        ${mfield(`walls.${i}.length`)} <span class="small">m</span>
+        <span class="spacer"></span>
+        ${i > 0 && w.diag == null ? `<button class="icon" data-diag="${i}" title="Corner not square? Measure a diagonal to get its exact angle">∠ Diagonal</button>` : ''}
+        <button class="icon" data-add="door" data-i="${i}">+ Door</button>
+        <button class="icon" data-add="window" data-i="${i}">+ Window</button>
+        <button class="icon x" data-del="${i}" title="Delete wall">✕</button>
+      </div>
+      ${i > 0 && w.diag != null ? (() => { const th = diagAngle(room, i); return `
+      <div class="op diag">
+        ${mfield(`walls.${i}.diag`, '∠ diagonal')}
+        <span class="small">${th != null ? `corner = <b>${th.toFixed(1)}°</b> (direction from the turn menu)`
+          : w.diag > 0 ? '<span class="x">not a possible triangle: check the lengths</span>'
+          : `from the start of wall ${i} to the end of wall ${i + 1}`}</span>
+        <button class="icon x" data-deldiag="${i}" title="Remove diagonal">✕</button>
+      </div>`; })() : ''}
+      ${w.openings?.length ? `<div class="ops">${w.openings.map((o, j) => `
+        <div class="op ${o.type}">
+          <select data-optype="${i}.${j}" class="t">${['door', 'window', 'opening'].map(t => `<option ${o.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+          ${mfield(`walls.${i}.openings.${j}.offset`, 'from start')}
+          ${mfield(`walls.${i}.openings.${j}.width`, 'width')}
+          ${mfield(`walls.${i}.openings.${j}.height`, 'height')}
+          ${o.type !== 'door' ? mfield(`walls.${i}.openings.${j}.sill`, 'sill') : ''}
+          <button class="icon x" data-delop="${i}.${j}">✕</button>
+        </div>`).join('')}</div>` : ''}
+    </li>`).join('');
+}
+function renderStats(){
+  const g = geometry();
+  const per = g.edges.reduce((s, e) => s + e.len, 0);
+  const A = Math.abs(g.area) / 1e6;
+  let net = 0;
+  g.edges.forEach(e => wallPieces(e.len, room.height, e.wall?.openings).forEach(([u0, u1, v0, v1]) => net += (u1 - u0) * (v1 - v0)));
+  $('#stats').innerHTML = room.walls.length < 2 ? '<span>Measure at least 2 walls to see area and volume.</span>' :
+    `<span>Floor <b>${A.toFixed(2)} m²</b></span><span>Perimeter <b>${(per / 1000).toFixed(2)} m</b></span>`
+    + `<span>Volume <b>${(A * room.height / 1000).toFixed(2)} m³</b></span><span>Wall area (net) <b>${(net / 1e6).toFixed(2)} m²</b></span>`;
+  const c = $('#closure');
+  if (room.walls.length < 3) { c.textContent = ''; c.className = 'closure'; }
+  else if (g.snapped) { c.textContent = `✓ Room closes (end is ${Math.round(g.gap)} mm from the start corner)`; c.className = 'closure ok'; }
+  else { c.textContent = `Open: end is ${m3(g.gap)} m from the start corner (red dashed line). Keep measuring, “Fit corners” if every wall is measured, or “Close room” to add the missing wall.`; c.className = 'closure bad'; }
+  $('#closeRoom').disabled = room.walls.length < 2 || g.snapped;
+  const free = room.walls.filter((_, i) => cornerFree(room, i)).length;
+  $('#fitCorners').disabled = room.walls.length < 3 || g.gap < 0.5 || free < 2;
+}
+function renderTarget(){
+  const n = room.walls.length;
+  const turnTxt = settings.nextTurn === 0 ? 'straight on' : `turn ${settings.nextTurn > 0 ? 'right' : 'left'} ${Math.abs(settings.nextTurn)}°`;
+  $('#targetLabel').innerHTML = target
+    ? `Next reading → <b>${esc(pathLabel(target))}</b> <button class="icon" id="cancelAim">cancel</button>`
+    : `Next reading → <b>new wall ${n + 1}</b>${n ? ` (${turnTxt})` : ''}`;
+  document.querySelectorAll('#turnBtns button').forEach(b => {
+    const t = b.dataset.turn;
+    b.classList.toggle('on', t === 'custom' ? ![0, 90, -90].includes(settings.nextTurn) : +t === settings.nextTurn);
+  });
+  $('#customTurn').textContent = [0, 90, -90].includes(settings.nextTurn) ? 'Custom…' : `${settings.nextTurn > 0 ? '↱' : '↰'} ${Math.abs(settings.nextTurn)}°`;
+  document.querySelectorAll('.aim').forEach(b => b.classList.toggle('on', b.dataset.aim === target));
+  document.querySelectorAll('input.m').forEach(i => i.classList.toggle('aimed', i.dataset.path === target));
+}
+function renderHistory(){
+  $('#history').innerHTML = history.length ? `<span class="small">Recent:</span>` + history.map(mm => `<button data-reuse="${mm}" title="Use again">${m3(mm)}</button>`).join('') : '';
+}
+function renderPlan(){
+  const el = $('#plan');
+  if (!room.walls.length) { el.innerHTML = `<div class="empty"><div><b>Start in a corner of the room.</b><br>Measure each wall in turn, walking around the room.<br>Pick the turn direction before each next wall (default: right 90°).</div></div>`; return; }
+  el.innerHTML = planSVG({ pal: PAL_UI });
+}
+function renderAll(){
+  $('#roomName').value = room.name;
+  $('#roomTitle').textContent = room.name;
+  document.querySelector('input[data-path="height"]').value = m3(room.height);
+  renderWalls(); renderPlan(); renderStats(); renderTarget(); renderHistory();
+  if (view === '3d') render3D();
+  save();
+}
+
+// ---------- actions ----------
+function applyReading(mm, fromHistory = false){
+  mm = Math.round(mm);
+  if (!(mm > 0)) return;
+  if (!fromHistory) { history.unshift(mm); history = history.slice(0, 8); }
+  const big = $('#lastReading'); big.textContent = `${m3(mm)} m`; big.classList.remove('flash'); void big.offsetWidth; big.classList.add('flash');
+  if (target) { setPath(target, mm); target = null; }
+  else {
+    room.walls.push({ id: uid++, length: mm, turn: room.walls.length ? settings.nextTurn : 0, openings: [] });
+    selected = room.walls.length - 1;
+  }
+  renderAll();
+  if (selected >= 0) document.querySelector(`.wall[data-i="${selected}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+function closeRoom(){
+  const g = geometry();
+  if (room.walls.length < 2 || g.snapped) return;
+  const want = Math.atan2(-g.end[1], -g.end[0]) * 180 / Math.PI;
+  let turn = g.heading - want; turn = ((turn + 540) % 360) - 180;
+  room.walls.push({ id: uid++, length: Math.round(g.gap), turn: Math.round(turn * 10) / 10, openings: [] });
+  selected = room.walls.length - 1;
+  renderAll();
+}
+// Make the outline close by changing only corners without a measured diagonal,
+// using the smallest total angle change (Gauss-Newton, minimum-norm step).
+function fitCorners(){
+  const free = room.walls.map((_, i) => i).filter(i => cornerFree(room, i));
+  if (free.length < 2) return alert('Need at least 2 corners without a measured diagonal to fit.');
+  const before = room.walls.map(w => w.turn);
+  const per = room.walls.reduce((s, w) => s + w.length, 0);
+  const g0 = geometry();
+  if (g0.gap > per * 0.15 && !confirm(`The end is ${m3(g0.gap)} m from the start, which is a lot. Maybe a wall is missing (then use “Close room”). Fit the corners anyway?`)) return;
+  for (let it = 0; it < 30; it++) {
+    const g = geometry(), [ex, ey] = g.end;
+    if (Math.hypot(ex, ey) < 0.05) break;
+    // d(end)/d(turn_j), per radian of extra right turn at corner j = rotate the rest clockwise about pts[j]
+    const J = free.map(j => { const [px, py] = g.pts[j]; return [ey - py, -(ex - px)]; });
+    let a = 0, b = 0, d = 0;
+    for (const [jx, jy] of J) { a += jx * jx; b += jx * jy; d += jy * jy; }
+    const eps = (a + d) * 1e-9 + 1e-9, det = (a + eps) * (d + eps) - b * b;
+    if (Math.abs(det) < 1e-12) break;
+    // lambda = (J J^T)^-1 * (-r)
+    const lx = ((d + eps) * -ex - b * -ey) / det, ly = (-b * -ex + (a + eps) * -ey) / det;
+    free.forEach((j, k) => { room.walls[j].turn = (+room.walls[j].turn || 0) + (J[k][0] * lx + J[k][1] * ly) * 180 / Math.PI; });
+  }
+  free.forEach(j => room.walls[j].turn = Math.round(room.walls[j].turn * 100) / 100);
+  const maxChange = Math.max(...free.map(j => Math.abs(room.walls[j].turn - before[j])));
+  if (maxChange > 15 && !confirm(`That changes a corner by up to ${maxChange.toFixed(1)}°. Keep it? (Cancel to undo.)`)) {
+    room.walls.forEach((w, i) => w.turn = before[i]);
+  }
+  renderAll();
+}
+function download(name, text, type){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const fileBase = () => (room.name || 'room').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') || 'room';
+
+function exportOBJ(){
+  const groups = buildMesh(settings.ceiling);
+  if (!groups) return alert('Measure at least 3 walls (or 2 and close the room) first.');
+  const L = [`# Room Mapper export: ${room.name}`, '# units: meters, Y up, faces point into the room', `o ${fileBase()}`];
+  let vi = 1;
+  for (const g of groups) {
+    L.push(`g ${g.name}`);
+    for (const f of g.faces) {
+      f.forEach(v => L.push(`v ${v.map(n => n.toFixed(4)).join(' ')}`));
+      L.push('f ' + f.map((_, k) => vi + k).join(' '));
+      vi += f.length;
+    }
+  }
+  download(`${fileBase()}.obj`, L.join('\n') + '\n', 'text/plain');
+}
+function exportDXF(){
+  const g = geometry();
+  if (g.edges.length < 2) return alert('Measure at least 2 walls first.');
+  const out = [];
+  const add = (...a) => a.forEach(v => out.push(typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(3)) : v));
+  const line = (layer, a, b) => add(0, 'LINE', 8, layer, 10, a[0], 20, a[1], 30, 0, 11, b[0], 21, b[1], 31, 0);
+  const text = (layer, p, h, str, rot = 0) => add(0, 'TEXT', 8, layer, 10, p[0], 20, p[1], 30, 0, 40, h, 1, str, 50, rot, 72, 1, 11, p[0], 21, p[1], 31, 0);
+  add(0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', 9, '$INSUNITS', 70, 4, 0, 'ENDSEC');
+  add(0, 'SECTION', 2, 'ENTITIES');
+  g.edges.forEach(e => line(e.wall ? 'WALLS' : 'OPEN_GAP', e.a, e.b));
+  const fsz = 100;
+  g.edges.forEach(e => {
+    if (!e.wall) return;
+    const o = outward(e, g.area);
+    const mid = [(e.a[0] + e.b[0]) / 2 + o[0] * 150, (e.a[1] + e.b[1]) / 2 + o[1] * 150];
+    let ang = Math.atan2(e.dir[1], e.dir[0]) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+    text('DIMS', mid, fsz, `${Math.round(e.wall.length)}`, ang);
+    const inw = inward(e, g.area);
+    (e.wall.openings || []).forEach(op => {
+      const o0 = +op.offset, o1 = +op.offset + +op.width;
+      const p0 = [e.a[0] + e.dir[0] * o0, e.a[1] + e.dir[1] * o0], p1 = [e.a[0] + e.dir[0] * o1, e.a[1] + e.dir[1] * o1];
+      if (op.type === 'door') {
+        const w = o1 - o0, leaf = [p0[0] + inw[0] * w, p0[1] + inw[1] * w];
+        line('DOORS', p0, p1); line('DOORS', p0, leaf);
+        const a1 = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]) * 180 / Math.PI, a2 = Math.atan2(leaf[1] - p0[1], leaf[0] - p0[0]) * 180 / Math.PI;
+        const ccw = (((a2 - a1) % 360) + 360) % 360 <= 180;
+        add(0, 'ARC', 8, 'DOORS', 10, p0[0], 20, p0[1], 30, 0, 40, w, 50, ccw ? a1 : a2, 51, ccw ? a2 : a1);
+      } else {
+        line(op.type === 'window' ? 'WINDOWS' : 'OPENINGS', p0, p1);
+        const q0 = [p0[0] + inw[0] * 60, p0[1] + inw[1] * 60], q1 = [p1[0] + inw[0] * 60, p1[1] + inw[1] * 60];
+        line(op.type === 'window' ? 'WINDOWS' : 'OPENINGS', q0, q1);
+      }
+    });
+  });
+  const c = centroid(g.poly);
+  if (c) { text('DIMS', c, 180, room.name); text('DIMS', [c[0], c[1] - 260], 100, `${(Math.abs(g.area) / 1e6).toFixed(2)} m2, h=${Math.round(room.height)}`); }
+  add(0, 'ENDSEC', 0, 'EOF');
+  download(`${fileBase()}.dxf`, out.join('\r\n') + '\r\n', 'application/dxf');
+}
+function exportSVG(){
+  if (room.walls.length < 2) return alert('Measure at least 2 walls first.');
+  const sel = selected; selected = -1;
+  const svg = planSVG({ pal: PAL_EXPORT, forExport: true });
+  selected = sel;
+  download(`${fileBase()}.svg`, `<?xml version="1.0" encoding="UTF-8"?>\n` + svg, 'image/svg+xml');
+}
+function exportJSON(){ download(`${fileBase()}.json`, JSON.stringify({ app: 'room-mapper', version: 1, units: 'mm', room }, null, 2), 'application/json'); }
+
+// ---------- events ----------
+$('#manualAdd').onclick = () => { const v = parseFloat($('#manual').value); if (v > 0) { applyReading(v * 1000); $('#manual').value = ''; $('#manual').focus(); } };
+$('#manual').addEventListener('keydown', e => { if (e.key === 'Enter') $('#manualAdd').click(); });
+$('#undo').onclick = () => { room.walls.pop(); selected = room.walls.length - 1; renderAll(); };
+$('#closeRoom').onclick = closeRoom;
+$('#fitCorners').onclick = fitCorners;
+$('#tol').value = settings.tol;
+$('#tol').onchange = e => { settings.tol = Math.max(0, +e.target.value || 0); saveSettings(); renderAll(); };
+$('#roomName').oninput = e => { room.name = e.target.value; $('#roomTitle').textContent = room.name; save(); };
+$('#incCeiling').checked = settings.ceiling;
+$('#incCeiling').onchange = e => { settings.ceiling = e.target.checked; saveSettings(); };
+$('#newRoom').onclick = () => { if (confirm('Start a new room? The current one is discarded unless you saved it as .json.')) { room = newRoom(); selected = -1; target = null; renderAll(); } };
+$('#importBtn').onclick = () => $('#importFile').click();
+$('#importFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const d = JSON.parse(await f.text()); const r = d.room || d; if (!Array.isArray(r.walls)) throw new Error('no walls'); room = r; selected = -1; target = null; renderAll(); }
+  catch (err) { alert('Could not read that file: ' + err.message); }
+  e.target.value = '';
+};
+document.querySelectorAll('[data-export]').forEach(b => b.onclick = () => ({ obj: exportOBJ, dxf: exportDXF, svg: exportSVG, json: exportJSON })[b.dataset.export]());
+$('#turnBtns').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.turn === 'custom') {
+    const v = prompt('Turn angle in degrees (positive = right, negative = left):', settings.nextTurn);
+    if (v === null || isNaN(+v)) return; settings.nextTurn = +v;
+  } else settings.nextTurn = +b.dataset.turn;
+  saveSettings(); renderTarget(); renderPlan();
+};
+document.addEventListener('click', e => {
+  const aim = e.target.closest('[data-aim]');
+  if (aim) { target = target === aim.dataset.aim ? null : aim.dataset.aim; renderTarget(); renderPlan(); return; }
+  if (e.target.id === 'cancelAim') { target = null; renderTarget(); renderPlan(); return; }
+  const add = e.target.closest('[data-add]');
+  if (add) {
+    const i = +add.dataset.i, w = room.walls[i], t = add.dataset.add;
+    w.openings = w.openings || [];
+    const off = Math.max(0, Math.round((w.length - DEFAULTS[t].width) / 2));
+    w.openings.push({ type: t, offset: off, ...DEFAULTS[t] });
+    selected = i; target = `walls.${i}.openings.${w.openings.length - 1}.offset`;
+    renderAll(); return;
+  }
+  const del = e.target.closest('[data-del]');
+  if (del) { room.walls.splice(+del.dataset.del, 1); if (room.walls[0]) room.walls[0].turn = 0; selected = -1; target = null; renderAll(); return; }
+  const dg = e.target.closest('[data-diag]');
+  if (dg) { const i = +dg.dataset.diag; room.walls[i].diag = 0; selected = i; target = `walls.${i}.diag`; renderAll(); return; }
+  const ddg = e.target.closest('[data-deldiag]');
+  if (ddg) { delete room.walls[+ddg.dataset.deldiag].diag; target = null; renderAll(); return; }
+  const delop = e.target.closest('[data-delop]');
+  if (delop) { const [i, j] = delop.dataset.delop.split('.').map(Number); room.walls[i].openings.splice(j, 1); target = null; renderAll(); return; }
+  const reuse = e.target.closest('[data-reuse]');
+  if (reuse) { applyReading(+reuse.dataset.reuse, true); return; }
+  const wl = e.target.closest('.wl');
+  if (wl) { selected = +wl.dataset.i; renderWalls(); renderPlan(); renderTarget(); document.querySelector(`.wall[data-i="${selected}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
+  const li = e.target.closest('li.wall');
+  if (li && !e.target.closest('button,input,select') && +li.dataset.i !== selected) { selected = +li.dataset.i; renderWalls(); renderPlan(); renderTarget(); }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.matches('input.m')) { const v = parseFloat(t.value); if (v >= 0) { setPath(t.dataset.path, Math.round(v * 1000)); renderAll(); } return; }
+  if (t.matches('[data-turn-i]')) {
+    const i = +t.dataset.turnI; let v = t.value;
+    if (v === 'custom') { v = prompt('Turn angle in degrees (positive = right, negative = left):', room.walls[i].turn); if (v === null || isNaN(+v)) { renderWalls(); return; } }
+    room.walls[i].turn = +v; renderAll(); return;
+  }
+  if (t.matches('[data-optype]')) {
+    const [i, j] = t.dataset.optype.split('.').map(Number); const o = room.walls[i].openings[j];
+    o.type = t.value; if (o.type === 'door') o.sill = 0; else if (!o.sill && o.type === 'window') o.sill = DEFAULTS.window.sill;
+    renderAll();
+  }
+});
+document.querySelectorAll('.tabs [data-view]').forEach(b => b.onclick = () => {
+  view = b.dataset.view;
+  document.querySelectorAll('.tabs [data-view]').forEach(x => x.classList.toggle('on', x === b));
+  $('#plan').hidden = view !== 'plan'; $('#three').hidden = view !== '3d';
+  if (view === '3d') render3D(true);
+});
+
+// ---------- 3D preview ----------
+let T = null;
+async function render3D(refit = false){
+  const el = $('#three');
+  if (!T) {
+    try {
+      const THREE = await import('three');
+      const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+      el.innerHTML = '';
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(devicePixelRatio);
+      el.appendChild(renderer.domElement);
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x887766, 2.2));
+      const dl = new THREE.DirectionalLight(0xffffff, 1.4); dl.position.set(5, 10, 7); scene.add(dl);
+      const size = () => { const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+      new ResizeObserver(size).observe(el); size();
+      T = { THREE, renderer, scene, camera, controls, group: null, fitted: false };
+      renderer.setAnimationLoop(() => { if (view === '3d') { controls.update(); renderer.render(scene, camera); } });
+      refit = true;
+    } catch (err) { el.innerHTML = `<div class="msg">3D preview could not load (${esc(err.message)}). Exports still work.</div>`; return; }
+  }
+  const { THREE, scene, camera, controls } = T;
+  if (T.group) { scene.remove(T.group); T.group.traverse(o => { o.geometry?.dispose(); }); }
+  const groups = buildMesh(true);
+  T.group = new THREE.Group(); scene.add(T.group);
+  if (!groups) return;
+  const mats = {
+    floor: new THREE.MeshStandardMaterial({ color: 0xc9a77c, roughness: .9 }),
+    ceiling: new THREE.MeshStandardMaterial({ color: 0xf4f2ee, roughness: 1 }),
+    wall: new THREE.MeshStandardMaterial({ color: 0xe9e5dc, roughness: 1 }),
+  };
+  const byKind = { floor: [], ceiling: [], wall: [] };
+  for (const g of groups) for (const f of g.faces) {
+    const want = newell(f);
+    let tris;
+    if (f.length === 4) tris = [[0, 1, 2], [0, 2, 3]];
+    else tris = THREE.ShapeUtils.triangulateShape(f.map(v => new THREE.Vector2(v[0], v[2])), []);
+    for (let [a, b, c] of tris) {
+      const A = f[a], B = f[b], C = f[c];
+      const n = [(B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]), (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])];
+      if (n[0] * want[0] + n[1] * want[1] + n[2] * want[2] < 0) [b, c] = [c, b];
+      byKind[g.kind].push(...f[a], ...f[b], ...f[c]);
+    }
+  }
+  for (const k in byKind) {
+    if (!byKind[k].length) continue;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(byKind[k], 3));
+    geo.computeVertexNormals();
+    T.group.add(new THREE.Mesh(geo, mats[k]));
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 20), new THREE.LineBasicMaterial({ color: 0x555555 }));
+    T.group.add(edges);
+  }
+  if (refit || !T.fitted) {
+    const box = new THREE.Box3().setFromObject(T.group), c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()).length();
+    controls.target.copy(c); camera.position.set(c.x + s * 0.6, c.y + s * 0.9, c.z + s * 0.8); camera.updateProjectionMatrix();
+    T.fitted = true;
+  }
+}
+
+// ---------- laser over Web Bluetooth (MiBLE login, port of milogin.py) ----------
+const u16 = x => `0000${x.toString(16).padStart(4, '0')}-0000-1000-8000-00805f9b34fb`;
+const UPNP = u16(0x10), AVDTP = u16(0x19), DATA = u16(0xfea8);
+const hex = h => new Uint8Array(h.match(/../g).map(b => parseInt(b, 16)));
+const tohex = a => [...a].map(b => b.toString(16).padStart(2, '0')).join('');
+const cat = (...a) => { const o = new Uint8Array(a.reduce((s, x) => s + x.length, 0)); let p = 0; for (const x of a) { o.set(x, p); p += x.length; } return o; };
+const eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const CMD_LOGIN = hex('24000000'), RCV_RDY = hex('00000101'), RCV_OK = hex('00000100'), LOGIN_OK = hex('21000000');
+
+class Queue {
+  constructor(){ this.items = []; this.waiters = []; }
+  push(v){ const w = this.waiters.shift(); w ? w(v) : this.items.push(v); }
+  get(ms = 5000){
+    if (this.items.length) return Promise.resolve(this.items.shift());
+    return new Promise((res, rej) => {
+      const w = v => { clearTimeout(t); res(v); };
+      const t = setTimeout(() => { this.waiters = this.waiters.filter(x => x !== w); rej(new Error('timed out waiting for the laser')); }, ms);
+      this.waiters.push(w);
+    });
+  }
+}
+async function hmac(key, data){
+  const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, data));
+}
+async function hkdf(ikm, salt, info, len){
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info: new TextEncoder().encode(info) }, k, len * 8));
+}
+// AES-CCM built from WebCrypto AES-CTR + AES-CBC (CBC-MAC), since WebCrypto has no CCM.
+async function ccmKeys(key){
+  return {
+    ctr: await crypto.subtle.importKey('raw', key, 'AES-CTR', false, ['encrypt']),
+    cbc: await crypto.subtle.importKey('raw', key, 'AES-CBC', false, ['encrypt']),
+  };
+}
+const ccmCtr = (nonce, i) => { const L = 15 - nonce.length, b = new Uint8Array(16); b[0] = L - 1; b.set(nonce, 1); for (let k = 0; k < L; k++) b[15 - k] = (i >> (8 * k)) & 255; return b; };
+const ctrRun = async (keys, nonce, i, data) => new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CTR', counter: ccmCtr(nonce, i), length: (15 - nonce.length) * 8 }, keys.ctr, data));
+async function ccmTag(keys, nonce, pt, aad, tagLen){
+  const L = 15 - nonce.length;
+  const b0 = new Uint8Array(16); b0[0] = (aad.length ? 0x40 : 0) | (((tagLen - 2) / 2) << 3) | (L - 1); b0.set(nonce, 1);
+  for (let k = 0; k < L; k++) b0[15 - k] = (pt.length >> (8 * k)) & 255;
+  const pad = a => { const o = new Uint8Array(Math.ceil(a.length / 16) * 16); o.set(a); return o; };
+  const a = aad.length ? pad(cat(new Uint8Array([aad.length >> 8, aad.length & 255]), aad)) : new Uint8Array(0);
+  const blocks = cat(b0, a, pad(pt));
+  const cbc = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv: new Uint8Array(16) }, keys.cbc, blocks));
+  const s0 = await ctrRun(keys, nonce, 0, new Uint8Array(16));
+  return cbc.slice(blocks.length - 16, blocks.length - 16 + tagLen).map((b, i) => b ^ s0[i]);
+}
+async function ccmEncrypt(keys, nonce, pt, aad = new Uint8Array(0), tagLen = 4){
+  return cat(await ctrRun(keys, nonce, 1, pt), await ccmTag(keys, nonce, pt, aad, tagLen));
+}
+// Returns null on a bad tag.
+async function ccmDecrypt(keys, nonce, data, tagLen = 4, aad = new Uint8Array(0)){
+  const ct = data.slice(0, data.length - tagLen), tag = data.slice(data.length - tagLen);
+  const pt = await ctrRun(keys, nonce, 1, ct);
+  return eq(await ccmTag(keys, nonce, pt, aad, tagLen), tag) ? pt : null;
+}
+function decodeMeasurement(pt){
+  // [seq] 03 00 04 04 [distance mm, big-endian]
+  if (pt.length >= 6 && pt[1] === 3 && pt[2] === 0 && pt[3] === 4 && pt[4] === 4) return pt.slice(5).reduce((v, b) => v * 256 + b, 0);
+  return null;
+}
+
+let device = null;
+function setStatus(text, cls = ''){ const s = $('#status'); s.textContent = text; s.className = 'pill ' + cls; }
+const CMD_GET_INFO = hex('a2000000'), CMD_SET_KEY = hex('15000000'), CMD_AUTH = hex('13000000'), REGISTER_OK = hex('11000000');
+
+async function pickLaser(){
+  const extra = (settings.extraSvc || '').split(/[\s,]+/).filter(Boolean).map(s => /^[0-9a-f]{4}$/i.test(s) ? parseInt(s, 16) : s.toLowerCase());
+  // Web Bluetooth only exposes services listed up front. The fea8 characteristic lives in a
+  // vendor service, so ask for the whole 16-bit FE00-FFFF range (minus the blocklisted FIDO service).
+  const range = Array.from({ length: 0x200 }, (_, i) => 0xfe00 + i).filter(u => u !== 0xfffd);
+  const optionalServices = [...new Set([...range, ...extra])];
+  const opts = !settings.xiaomiOnly ? { acceptAllDevices: true, optionalServices }
+    : { filters: [{ services: [0xfe95] }, { namePrefix: 'hoto' }, { namePrefix: 'HOTO' }, { namePrefix: 'Mi' }, { namePrefix: 'MI' }, ...['xi', 'Xi', 'XI', 'xj', 'Xj', 'XJ'].map(namePrefix => ({ namePrefix }))], optionalServices };
+  setStatus('Choose the laser in the list (its name starts with “xi…”, or it may show as an unknown device)…', 'busy');
+  if (device?.gatt?.connected) device.gatt.disconnect();
+  device = await navigator.bluetooth.requestDevice(opts);
+  if (!device._rmListening) device._rmListening = true, device.addEventListener('gattserverdisconnected', () => { setStatus('Laser disconnected', 'err'); log('disconnected'); $('#btConnect').textContent = 'Reconnect laser'; });
+  return device;
+}
+function showError(err){
+  log('error:', err.message);
+  setStatus(err.name === 'NotFoundError' ? 'Laser not connected' : 'Error: ' + err.message, err.name === 'NotFoundError' ? '' : 'err');
+}
+
+// GATT link + MiBLE parcel transport (port of milogin.Mi)
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Connect and fetch the Xiaomi FE95 service. Retries, because the link often drops right after connecting.
+async function gattConnect(dev, tries = 4){
+  for (let attempt = 1; ; attempt++) {
+    try {
+      if (!dev.gatt.connected) await dev.gatt.connect();
+      const svc = await dev.gatt.getPrimaryService(0xfe95);
+      const chars = {};
+      for (const c of await svc.getCharacteristics()) chars[c.uuid] = c;
+      log('FE95 →', Object.keys(chars).map(u => u.slice(4, 8)).join(' '));
+      return chars;
+    } catch (e) {
+      log(`connect attempt ${attempt} failed: ${e.message}`);
+      if (attempt >= tries) throw new Error(`could not keep a connection to the laser (${e.message}). Make sure nothing else is connected to it, keep it close, and try again.`);
+      setStatus(`Connection dropped, retrying (${attempt + 1}/${tries})…`, 'busy');
+      await sleep(800 * attempt);
+    }
+  }
+}
+// Look for a characteristic in any service this page may access (done after login, so the laser doesn't time out).
+async function findChar(dev, uuid){
+  for (const s of await dev.gatt.getPrimaryServices()) {
+    const cs = await s.getCharacteristics().catch(() => []);
+    log('service', s.uuid, '→', cs.map(c => c.uuid.slice(4, 8)).join(' ') || '(none)');
+    const c = cs.find(c => c.uuid === uuid);
+    if (c) return c;
+  }
+  throw new Error(`characteristic ${uuid.slice(4, 8)} not found in the services this page could see (listed under Laser settings & log). If you know which service holds it, add that UUID under Extra services and connect again.`);
+}
+async function listenChar(c, fn){
+  if (c._rmHandler) c.removeEventListener('characteristicvaluechanged', c._rmHandler);
+  c._rmHandler = e => { const v = e.target.value; fn(new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice()); };
+  c.addEventListener('characteristicvaluechanged', c._rmHandler);
+  await c.startNotifications();
+}
+async function openLink(dev){
+  setStatus('Connecting…', 'busy'); log('connecting to', dev.name || dev.id);
+  const chars = await gattConnect(dev);
+  const missing = [UPNP, AVDTP].filter(u => !chars[u]);
+  if (missing.length) throw new Error(`characteristic ${missing.map(u => u.slice(4, 8)).join(', ')} not found in service FE95. Is this the laser?`);
+  const qU = new Queue(), qA = new Queue();
+  const w = async (uuid, data) => {
+    const c = chars[uuid];
+    if (c.properties.writeWithoutResponse && c.writeValueWithoutResponse) await c.writeValueWithoutResponse(data);
+    else await c.writeValue(data);
+  };
+  await listenChar(chars[UPNP], d => qU.push(d));
+  await listenChar(chars[AVDTP], d => qA.push(d));
+  const dataChar = chars[DATA] || null;
+  const link = {
+    w, qU, qA, dataChar,
+    async sendParcel(typ, payload, t = 5000){
+      const n = Math.ceil(payload.length / 18);
+      await w(AVDTP, new Uint8Array([0, 0, 0, typ, n & 255, n >> 8]));
+      const r = await qA.get(t); if (!eq(r, RCV_RDY)) throw new Error('expected RCV_RDY, got ' + tohex(r));
+      for (let i = 0; i < n; i++) await w(AVDTP, cat(new Uint8Array([(i + 1) & 255, (i + 1) >> 8]), payload.slice(i * 18, i * 18 + 18)));
+      const r2 = await qA.get(t); if (!eq(r2, RCV_OK)) throw new Error('expected RCV_OK, got ' + tohex(r2));
+    },
+    async recvParcel(){
+      const a = await qA.get();
+      if (a[0] || a[1] || a[2]) throw new Error('expected parcel announcement, got ' + tohex(a));
+      const n = a[4] | (a[5] << 8);
+      await w(AVDTP, RCV_RDY);
+      const parts = [];
+      for (let i = 0; i < n; i++) parts.push((await qA.get()).slice(2));
+      await w(AVDTP, RCV_OK);
+      return { typ: a[3], data: cat(...parts) };
+    },
+  };
+  return link;
+}
+
+// Login with a token (port of milogin.Mi.login). Returns the session keys.
+async function miLogin(link, token){
+  const rand = crypto.getRandomValues(new Uint8Array(16));
+  await link.w(UPNP, CMD_LOGIN);
+  await link.sendParcel(0x0b, rand);
+  const remoteKey = (await link.recvParcel()).data;
+  const remoteInfo = (await link.recvParcel()).data;
+  const salt = cat(rand, remoteKey);
+  const d = await hkdf(hex(token), salt, 'mible-login-info', 64);
+  const devKey = d.slice(0, 16), appKey = d.slice(16, 32), devIv = d.slice(32, 36);
+  log(eq(await hmac(devKey, cat(remoteKey, rand)), remoteInfo) ? 'device proof OK' : 'device proof MISMATCH (wrong token?)');
+  await link.sendParcel(0x0a, await hmac(appKey, salt));
+  const r = await link.qU.get(10000);
+  if (!eq(r, LOGIN_OK)) throw new Error('login rejected (' + tohex(r) + '). Is the token right?');
+  return { devIv, keys: await ccmKeys(devKey) };
+}
+
+// Register a reset laser and create a new token (port of mipair.py).
+async function miPair(link){
+  // 1. device info (DID)
+  await link.w(UPNP, CMD_GET_INFO);
+  const info = (await link.recvParcel()).data;
+  const did = info.slice(4);
+  log('device id', tohex(did));
+  if (did.length !== 20) throw new Error(`unexpected device ID length ${did.length}`);
+  // 2. send our P-256 public key
+  const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const pub = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey)).slice(1);
+  await link.w(UPNP, CMD_SET_KEY);
+  setStatus('Pairing… press the laser button if it beeps or shows anything', 'busy');
+  try { await link.sendParcel(0x03, pub, 30000); }
+  catch (e) {
+    if (/timed out/.test(e.message)) throw new Error('the laser did not answer the key exchange. It is probably still paired: reset it first (see its manual), turn its Bluetooth on and try again.');
+    throw e;
+  }
+  // 3. device public key -> shared secret -> token
+  const remote = (await link.recvParcel()).data;
+  const rpub = await crypto.subtle.importKey('raw', cat(new Uint8Array([4]), remote), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: rpub }, kp.privateKey, 256));
+  const d = await hkdf(shared, new Uint8Array(0), 'mible-setup-info', 64);
+  const token = d.slice(0, 12), bindKey = d.slice(12, 28), a = d.slice(28, 44);
+  // 4. send the device ID back, encrypted
+  const nonce = new Uint8Array([...Array(12).keys()].map(i => 16 + i));
+  await link.sendParcel(0x00, await ccmEncrypt(await ccmKeys(a), nonce, did, new TextEncoder().encode('devID')));
+  // 5. confirm
+  await link.w(UPNP, CMD_AUTH);
+  const r = await link.qU.get(10000);
+  if (!eq(r, REGISTER_OK)) throw new Error('register failed: ' + tohex(r));
+  log('REGISTER OK');
+  return { token: tohex(token), bindKey: tohex(bindKey), did: new TextDecoder().decode(did).replace(/^\0+|\0+$/g, '') };
+}
+
+async function runSession(dev, token){
+  const link = await openLink(dev);
+  setStatus('Logging in…', 'busy');
+  const session = await miLogin(link, token);
+  log('logged in');
+  const data = link.dataChar || await findChar(dev, DATA);
+  await listenChar(data, async d => {
+    const ctr = d[0] | (d[1] << 8);
+    const nonce = cat(session.devIv, new Uint8Array(4), new Uint8Array([ctr & 255, (ctr >> 8) & 255, 0, 0]));
+    const pt = await ccmDecrypt(session.keys, nonce, d.slice(2));
+    if (!pt) { log('undecryptable', tohex(d)); return; }
+    const mm = decodeMeasurement(pt);
+    if (mm != null) { log('measurement', mm, 'mm'); applyReading(mm); }
+    else log('other', tohex(pt));
+  });
+  log('measurements on', data.service?.uuid || '', data.uuid);
+  setStatus(`Laser connected${dev.name ? ' · ' + dev.name : ''}`, 'on');
+  $('#btConnect').textContent = 'Reconnect laser';
+}
+
+async function connectLaser(){
+  const token = (settings.token || '').trim().toLowerCase();
+  if (!/^[0-9a-f]{24}$/.test(token)) {
+    $('#btSettings').open = true;
+    alert('No token yet. Use “Pair laser” in Laser settings to pair a reset laser, or paste the token from your laser_keys.json.');
+    return;
+  }
+  try { await runSession(await pickLaser(), token); } catch (err) { showError(err); }
+}
+async function pairLaser(){
+  if (!confirm('Pair a laser with this app?\n\n1. Reset the laser first (it must not be paired with anything).\n2. Turn its Bluetooth on and turn your phone’s Bluetooth off.\n\nAfterwards the laser no longer works with Xiaomi Home until you add it there again. Any token already saved in this app is replaced.')) return;
+  try {
+    const dev = await pickLaser();
+    const link = await openLink(dev);
+    const res = await miPair(link);
+    settings.token = res.token; saveSettings();
+    $('#token').value = res.token;
+    log('new token', res.token, 'did', res.did);
+    $('#pairResult').hidden = false;
+    $('#pairJson').textContent = JSON.stringify({ mac: '(your laser MAC)', token: res.token, bind_key: res.bindKey, did: res.did, paired_by: 'Room Mapper' }, null, 2);
+    // Log in with the new token on a fresh connection, without the device picker
+    // The laser drops the link after registering; give it a moment before logging in.
+    if (dev.gatt.connected) dev.gatt.disconnect();
+    setStatus('Paired. Reconnecting to log in…', 'busy');
+    await sleep(3000);
+    await runSession(dev, res.token);
+  } catch (err) { showError(err); }
+}
+$('#btConnect').onclick = connectLaser;
+$('#pairBtn').onclick = pairLaser;
+if (!navigator.bluetooth) {
+  $('#btConnect').disabled = true;
+  $('#pairBtn').disabled = true;
+  $('#btConnect').title = 'This browser has no Web Bluetooth. Use Chrome or Edge on https:// or localhost, or the Python bridge.';
+}
+$('#token').value = settings.token;
+$('#extraSvc').value = settings.extraSvc;
+$('#xiaomiOnly').checked = settings.xiaomiOnly;
+$('#token').onchange = e => { settings.token = e.target.value.trim(); saveSettings(); };
+$('#extraSvc').onchange = e => { settings.extraSvc = e.target.value.trim(); saveSettings(); };
+$('#xiaomiOnly').onchange = e => { settings.xiaomiOnly = e.target.checked; saveSettings(); };
+
+// ---------- Python bridge (bridge.py, WebSocket) ----------
+let ws = null;
+$('#bridgeConnect').onclick = () => {
+  const url = prompt('Bridge address (run: python bridge.py)', store.get('roomMapper.bridge', 'ws://localhost:8765'));
+  if (!url) return;
+  store.set('roomMapper.bridge', url);
+  try { ws?.close(); } catch {}
+  setStatus('Connecting to bridge…', 'busy');
+  ws = new WebSocket(url);
+  ws.onopen = () => { setStatus('Bridge connected · waiting for laser', 'busy'); log('bridge connected'); };
+  ws.onclose = () => { setStatus('Bridge disconnected', 'err'); log('bridge closed'); };
+  ws.onerror = () => log('bridge error (is bridge.py running?)');
+  ws.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type === 'measurement') { log('bridge measurement', m.mm, 'mm'); applyReading(m.mm); }
+    else if (m.type === 'status') { log('bridge:', m.text); setStatus(m.text, m.state || 'busy'); }
+  };
+};
+
+// ---------- installable app (PWA) ----------
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => log('offline cache unavailable:', e.message));
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('#installBtn').hidden = false; });
+addEventListener('appinstalled', () => { $('#installBtn').hidden = true; installPrompt = null; });
+$('#installBtn').onclick = async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; $('#installBtn').hidden = true; };
+
+// Keep the screen on while the laser is connected (you're walking around, not touching the phone)
+let wakeLock = null;
+async function keepAwake(on){
+  try {
+    if (on && !wakeLock && 'wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); }
+    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+new MutationObserver(() => keepAwake($('#status').classList.contains('on'))).observe($('#status'), { attributes: true, attributeFilter: ['class'] });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake($('#status').classList.contains('on')); });
+
+renderAll();
+</script>
+</body>
+</html>

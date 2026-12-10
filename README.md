@@ -12,7 +12,16 @@ Tested on Windows 11 with Python 3.13 and [bleak](https://github.com/hbldh/bleak
 | `laser_reader.py` | Connects, logs in, and prints every measurement live |
 | `mipair.py` | Pairs a reset laser and creates your own token (no Xiaomi account needed) |
 | `milogin.py` | MiBLE login handshake and parcel protocol, used by the other two |
+| `bridge.py` | WebSocket bridge that sends measurements to the Room Mapper app |
 | `laser_keys.example.json` | Template for `laser_keys.json` (your MAC address and token) |
+
+## Room Mapper app
+
+[`docs/`](docs/) holds **Room Mapper**, a web app (installable on Android) that pairs with the laser,
+logs in over Web Bluetooth and maps rooms wall by wall. It exports OBJ (3D), DXF (CAD), SVG and JSON.
+Open it at **https://boussonkarel.github.io/xiaomi-laser-measure/** in Chrome or Edge, or on Android.
+See [docs/README.md](docs/README.md). `bridge.py` forwards measurements to the app over a WebSocket,
+for browsers without Web Bluetooth.
 
 ## Setup
 
