@@ -11,6 +11,8 @@ const Geo = (() => {
   const area = P => P.reduce((s, p, i) => s + cross(p, P[(i + 1) % P.length]), 0) / 2;
   const key = (a, b) => a < b ? a + '-' + b : b + '-' + a;
   const ends = k => k.split('-').map(Number);
+  // Corner angles are kept under 'a0', 'a1', ... next to the lengths, which are '0-1' and so on.
+  const isCorner = k => k[0] === 'a', cornerOf = k => +k.slice(1);
   const isWall = (k, n) => { const [a, b] = ends(k); return b - a === 1 || b - a === n - 1; };
 
   // Inside angle at corner i, 0..2π. Over 180° means the corner sticks out into the room.
@@ -57,9 +59,16 @@ const Geo = (() => {
   const inner = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
   // Uncertainty of the corners, starting from "about a metre" and shrinking with each reading.
   function learn(Cov, r) { const c = times(Cov, r), d = 1 + inner(r, c); return Cov.map((row, i) => row.map((v, j) => v - c[i] * c[j] / d)); }
-  const know = (P, ks, sg = {}) => ks.reduce((M, k) => learn(M, pull(P, k, sg[k])), P.flatMap((_, i) => [0, 1].map(o => P.flatMap((_, j) => [0, 1].map(q => i === j && o === q ? 1e6 : 0)))));
+  // The same for a corner angle, per sg radians of error.
+  function pullCorner(P, i, sg) {
+    const n = P.length, p = (i + n - 1) % n, q = (i + 1) % n, a = sub(P[p], P[i]), b = sub(P[q], P[i]), A = dot(a, a) * sg, B = dot(b, b) * sg, r = Array(n * 2).fill(0);
+    r[2 * p] = -a[1] / A; r[2 * p + 1] = a[0] / A; r[2 * q] = b[1] / B; r[2 * q + 1] = -b[0] / B;
+    r[2 * i] = -r[2 * p] - r[2 * q]; r[2 * i + 1] = -r[2 * p + 1] - r[2 * q + 1]; return r;
+  }
+  const row = (P, k, sg) => isCorner(k) ? pullCorner(P, cornerOf(k), sg) : pull(P, k, sg);
+  const know = (P, ks, sg = {}) => ks.reduce((M, k) => learn(M, row(P, k, sg[k])), P.flatMap((_, i) => [0, 1].map(o => P.flatMap((_, j) => [0, 1].map(q => i === j && o === q ? 1e6 : 0)))));
   // 0 = nothing else vouches for this reading, 1 = fully predictable from the others.
-  const backing = (P, Cov, k, sg) => { const r = pull(P, k, sg); return Math.max(0, 1 - inner(r, times(Cov, r))); };
+  const backing = (P, Cov, k, sg) => { const r = row(P, k, sg); return Math.max(0, 1 - inner(r, times(Cov, r))); };
 
   // Ask for whatever is least certain until the shape is fixed, then for checks that vouch for the rest.
   function pickDiagonals(P, done, skipped) {
@@ -92,6 +101,17 @@ const Geo = (() => {
     return reflex(P, a) && !reflex(P, b) ? [b, a] : [a, b];
   }
 
+  // Angles at corner i between the line to corner j and the next wall, and the previous wall.
+  function clearance(P, i, j) {
+    const u = sub(P[j], P[i]), v = sub(P[(i + 1) % P.length], P[i]), t = (Math.atan2(cross(v, u), dot(v, u)) + TAU) % TAU;
+    return [t, angle(P, i) - t];
+  }
+  // At a corner that sticks out, the bottom edge only fits if neither wall leans in front of it.
+  const blocked = (P, i, j) => reflex(P, i) && Math.min(...clearance(P, i, j)) < 88 * RAD;
+  // Aiming at a corner that sticks out, the dot can land on a wall beside it. Only when both walls
+  // slope away from the laser does being a few mm off matter, and is a card needed.
+  const needsCard = (P, i, j) => reflex(P, j) && Math.min(...clearance(P, j, i)) > 110 * RAD;
+
   // Where a tool of width w comes to rest, and how far that leaves it from the true corner.
   function seat(P, i, j, w) {
     const n = P.length, V = P[i], u = unit(sub(P[j], V)), th = angle(P, i);
@@ -103,13 +123,16 @@ const Geo = (() => {
       const near = th < Math.PI / 2 ? w / Math.tan(Math.max(th, .3)) : 0;
       return { at: add(add(V, u, near), N, w / 2), u, near, gap: near };
     }
-    const t1 = Math.acos(Math.min(1, Math.max(-1, dot(u, n1)))), t2 = th - t1, lim = 88 * RAD;
+    const [t1, t2] = clearance(P, i, j), lim = 88 * RAD;
     if (th < Math.PI && t1 < lim && t2 < lim) {
       const h = w / (Math.tan(t1) + Math.tan(t2));
       const p1 = add(V, n1, h / Math.cos(t1)), p2 = add(V, n2, h / Math.cos(t2));
       return { at: [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], u, near: h, gap: h };
     }
-    return { at: V, u, near: 0, gap: 0 };
+    // One wall is in the way: only the bottom corner on that side touches, the rest sticks into the room.
+    // The beam then starts half a width to the side, which over a whole diagonal is under a millimetre.
+    const side = t1 < lim ? -1 : t2 < lim ? 1 : 0;
+    return { at: add(V, [-u[1], u[0]], -side * w / 2), u, near: 0, gap: 0, side };
   }
   // tool.by holds how each reading was taken. For a wall that can include:
   //   from  the corner it started at
@@ -161,8 +184,9 @@ const Geo = (() => {
     return x;
   }
 
+  const wrap = d => d > Math.PI ? d - TAU : d < -Math.PI ? d + TAU : d;
   // Least squares: honour the measured lengths, lean very lightly on the sketch for everything else.
-  function fit(S, targets, from = S, sg = {}) {
+  function fit(S, targets, from = S, sg = {}, turns = {}) {
     const n = S.length, ks = Object.keys(targets), ang = S.map((_, i) => angle(S, i)), free = [];
     for (let i = 0; i < n; i++) { const k = key(i, (i + 1) % n); if (!(k in targets)) free.push([i, (i + 1) % n, dist(S[i], S[(i + 1) % n])]); }
     const pairs = ks.map(k => [...ends(k), targets[k], sg[k] || 3]);
@@ -170,7 +194,7 @@ const Geo = (() => {
       const P = S.map((_, i) => [x[2 * i], x[2 * i + 1]]), r = [];
       for (const [a, b, d, g] of pairs) r.push((dist(P[a], P[b]) - d) / g);
       for (const [a, b, d] of free) r.push((dist(P[a], P[b]) - d) / (.25 * d));
-      for (let i = 0; i < n; i++) { let d = angle(P, i) - ang[i]; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; r.push(d / .35); }
+      for (let i = 0; i < n; i++) { const t = turns['a' + i]; r.push(wrap(angle(P, i) - (t ? t.a : ang[i])) / (t ? t.g : .35)); }
       return r;
     };
     const ss = r => r.reduce((s, v) => s + v * v, 0);
@@ -210,19 +234,33 @@ const Geo = (() => {
     const S = scaled(sketch, meas); let P = S;
     if (!Object.keys(meas).length) return { P, S, targets: {}, sg: {} };
     let targets, sg;
-    for (let i = 0; i < 4; i++) { targets = {}; sg = {}; for (const k in meas) { targets[k] = toTrue(P, k, tool, meas[k]); sg[k] = sigma(P, k, tool); } P = fit(S, targets, S, sg); }
+    for (let i = 0; i < 4; i++) { targets = {}; sg = {}; for (const k in meas) { targets[k] = toTrue(P, k, tool, meas[k]); sg[k] = sigma(P, k, tool); } P = fit(S, targets, S, sg, tool.turns); }
     return { P: align(P, S), S, targets, sg };
+  }
+
+  // Every corner taken as 90 degrees. gap = how far the walls miss each other after going all the way round.
+  const canBeSquare = P => P.reduce((s, _, i) => s + (reflex(P, i) ? -1 : 1), 0) === 4;
+  const squareTurns = P => Object.fromEntries(P.map((_, i) => ['a' + i, { a: (reflex(P, i) ? 1.5 : .5) * Math.PI, g: .1 * RAD }]));
+  function square(sketch, meas, tool) {
+    const n = sketch.length, R = solve(sketch, meas, tool); let at = [0, 0], h = 0, all = true;
+    for (let i = 0; i < n; i++) {
+      const d = R.targets[key(i, (i + 1) % n)]; if (d == null) all = false;
+      at = add(at, [[1, 0], [0, 1], [-1, 0], [0, -1]][h], d || 0); h = (h + (reflex(sketch, (i + 1) % n) ? 3 : 1)) % 4;
+    }
+    const gap = all ? Math.hypot(...at) : null, spare = Object.keys(meas).length + n - 1 - (2 * n - 3);
+    return { ...R, gap, spare, off: gap || 0, ok: !(gap > 15), suspects: [] };
   }
 
   // Does everything agree? Leave each reading out in turn and see what the others predict for it.
   function check(sketch, meas, tool) {
-    const n = sketch.length, ks = Object.keys(meas); let full = solve(sketch, meas, tool); const spare = ks.length - (2 * n - 3);
-    const miss = (R, k) => { const [a, b] = ends(k); return dist(R.P[a], R.P[b]) - R.targets[k]; };
-    const worst = R => Math.max(0, ...ks.map(k => Math.abs(miss(R, k)) * 3 / R.sg[k])); // in units of an ordinary 3 mm error
+    const n = sketch.length, turns = tool.turns || {}, lens = Object.keys(meas), ks = [...lens, ...Object.keys(turns)]; let full = solve(sketch, meas, tool); const spare = ks.length - (2 * n - 3);
+    const sgs = () => ({ ...full.sg, ...Object.fromEntries(Object.entries(turns).map(([k, t]) => [k, t.g])) });
+    const miss = (R, k) => { if (isCorner(k)) return wrap(angle(R.P, cornerOf(k)) - turns[k].a); const [a, b] = ends(k); return dist(R.P[a], R.P[b]) - R.targets[k]; };
+    const worst = R => Math.max(0, ...ks.map(k => Math.abs(miss(R, k)) * 3 / sgs()[k])); // in units of an ordinary 3 mm error
     // Mirroring one corner across its neighbours can fit almost as well. Keep whichever fits best.
-    const cost = R => ks.reduce((t, k) => t + (miss(R, k) / R.sg[k]) ** 2, 0);
+    const cost = R => ks.reduce((t, k) => t + (miss(R, k) / sgs()[k]) ** 2, 0);
     const attempt = from => {
-      let R = full; for (let i = 0; i < 2; i++) { const t = {}; for (const k in meas) t[k] = toTrue(i ? R.P : from, k, tool, meas[k]); R = { ...full, targets: t, P: align(fit(full.S, t, i ? R.P : from, full.sg), full.S) }; }
+      let R = full; for (let i = 0; i < 2; i++) { const t = {}; for (const k in meas) t[k] = toTrue(i ? R.P : from, k, tool, meas[k]); R = { ...full, targets: t, P: align(fit(full.S, t, i ? R.P : from, full.sg, turns), full.S) }; }
       if (!tangled(R.P) && area(R.P) > 0 && cost(R) < cost(full) * .7) full = R;
     };
     if (spare > 0 && worst(full) > 4) for (let i = 0; i < n; i++) {
@@ -237,20 +275,19 @@ const Geo = (() => {
     const own = worst(full);
     if (spare < 1) return { ...full, spare, off: own, ok: own < 10, suspects: own < 10 ? [] : ks };
     // Compare each gap with what ordinary 3 mm reading errors could explain.
-    const Cov = know(full.P, ks, full.sg), tests = [];
+    const sg = sgs(), Cov = know(full.P, ks, sg), tests = [];
     for (const k of ks) {
-      const trust = backing(full.P, Cov, k, full.sg[k]); if (trust < .015) continue;
-      const m = { ...meas }; delete m[k]; const R = solve(sketch, m, tool), [a, b] = ends(k);
-      const rest = Math.max(...Object.keys(m).map(q => Math.abs(miss(R, q))));
-      const d = dist(R.P[a], R.P[b]) - full.targets[k];
-      tests.push({ k, d, rest, score: Math.abs(miss(full, k)) / full.sg[k] / Math.sqrt(trust) });
+      const trust = backing(full.P, Cov, k, sg[k]); if (trust < .015) continue;
+      const m = { ...meas }, u = { ...turns }; delete m[k]; delete u[k]; const R = solve(sketch, m, { ...tool, turns: u }), [a, b] = ends(k);
+      const d = isCorner(k) ? miss(R, k) / RAD : dist(R.P[a], R.P[b]) - full.targets[k];
+      tests.push({ k, d, score: Math.abs(miss(full, k)) / sg[k] / Math.sqrt(trust) });
     }
     if (!tests.length) return { ...full, spare: 0, off: own, ok: own < 10, suspects: own < 10 ? [] : ks };
     const top = Math.max(...tests.map(t => t.score)), ok = top < 3.3, all = tests.length === ks.length;
-    const like = tests.filter(t => t.score > top * .93).sort((x, y) => isWall(x.k, n) - isWall(y.k, n)), of = k => tool.by && tool.by[k] || tool, fits = like.filter(t => of(t.k).kind !== 'tape' && Math.abs(Math.abs(t.d) - of(t.k).l) < 12);
+    const like = tests.filter(t => t.score > top * .93).sort((x, y) => isWall(x.k, n) - isWall(y.k, n)), of = k => tool.by && tool.by[k] || tool, fits = like.filter(t => !isCorner(t.k) && of(t.k).kind !== 'tape' && Math.abs(Math.abs(t.d) - of(t.k).l) < 12);
     const edge = !ok && fits.length === 1 ? fits[0] : null;
-    const off = ok ? Math.max(0, ...ks.map(k => Math.abs(miss(full, k)))) : Math.abs((edge || like[0]).d);
-    return { ...full, spare, off, ok, edge: edge && edge.k, all, tied: like.length > 3, suspects: ok ? [] : edge ? [edge.k] : like.slice(0, 3).map(t => t.k) };
+    const off = ok ? Math.max(0, ...lens.map(k => Math.abs(miss(full, k)))) : Math.abs((edge || like[0]).d);
+    return { ...full, spare, off, ok, deg: !ok && !edge && isCorner(like[0].k), edge: edge && edge.k, all, tied: like.length > 3, suspects: ok ? [] : edge ? [edge.k] : like.slice(0, 3).map(t => t.k) };
   }
 
   // Finger scribble to corners.
@@ -282,6 +319,6 @@ const Geo = (() => {
     return [...P.slice(s), ...P.slice(0, s)];
   }
 
-  return { sub, add, dot, dist, unit, area, key, ends, isWall, angle, reflex, inside, tangled, pickDiagonals, direction, seat, cot, beside, toTrue, toReading, solve, check, corners, tidy };
+  return { isCorner, cornerOf, clearance, blocked, needsCard, canBeSquare, squareTurns, square, sub, add, dot, dist, unit, area, key, ends, isWall, angle, reflex, inside, tangled, pickDiagonals, direction, seat, cot, beside, toTrue, toReading, solve, check, corners, tidy };
 })();
 if (typeof module !== 'undefined') module.exports = Geo;

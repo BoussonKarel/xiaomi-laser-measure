@@ -11,7 +11,9 @@ Animated drawings show how to hold the laser for every reading.
 2. **Choose how to measure.** *Manual measurement*: type in each number, measured corner to corner.
    *Connected laser measure*: the Xiaomi laser over Bluetooth, or any laser with a keyboard mode.
 3. **Walls**: the app highlights one at a time.
-4. **Diagonals**: it picks the ones that fix the real corner angles, plus extra ones as a check.
+4. **Corners**: choose how. *Diagonals* are the most exact: the app picks the ones that fix the real corner
+   angles, plus extra ones as a check, and starts each from the end where the laser fits. *Angles* are typed
+   in from an angle finder. *All corners are 90°* needs nothing more, and is suggested when the walls close up that way.
 5. **Room**: the real shape, wall lengths, corner angles and floor area. If readings contradict
    each other, it says which to measure again.
 

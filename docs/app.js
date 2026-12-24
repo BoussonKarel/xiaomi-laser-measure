@@ -1,6 +1,6 @@
 {
 const G = Geo, $ = id => document.getElementById(id), cv = $('cv'), ctx = cv.getContext('2d'), stage = $('stage'), panel = $('panel');
-const L = i => String.fromCharCode(65 + i), name = k => { const [a, b] = dir(k); return L(a) + ' to ' + L(b); };
+const L = i => String.fromCharCode(65 + i), name = k => { if (G.isCorner(k)) return L(G.cornerOf(k)); const [a, b] = dir(k); return L(a) + ' to ' + L(b); };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const STORE = 'crooked-room-1';
 const SHELF = 'crooked-room-tools';
@@ -11,7 +11,12 @@ const keepShelf = () => { try { localStorage.setItem(SHELF, JSON.stringify(shelf
 const usual = () => shelf.last ? { ...shelf.last } : null;
 // The tool as it is being held right now: which edge sits in the corner, and how tall it stands.
 const held = (t = S.tool) => !t || t.kind === 'tape' ? { kind: 'tape', w: 0, l: 0, ref: 'back' } : { kind: 'laser', w: t.side ? t.t : t.w, h: t.side ? t.w : t.t, l: t.l, ref: t.ref, side: !!t.side };
-const tools = () => ({ ...held(), by: S.how });
+const tools = () => ({ ...held(), by: S.how, turns: S.corners === 'square' ? G.squareTurns(S.pts) : S.corners === 'angle' ? Object.fromEntries(Object.entries(S.turns).map(([k, d]) => [k, { a: (G.reflex(S.pts, G.cornerOf(k)) ? 360 - d : d) * Math.PI / 180, g: .5 * Math.PI / 180 }])) : {} });
+// Readings for another way of doing the corners are kept, but only count while that way is chosen.
+const counts = k => G.isCorner(k) ? S.corners === 'angle' : G.isWall(k, n()) || S.corners === 'diag';
+const used = () => Object.fromEntries(Object.entries(S.meas).filter(([k]) => counts(k)));
+const has = k => k in S.meas || k in S.turns;
+const kind = k => G.isCorner(k) ? 'Corner' : G.isWall(k, n()) ? 'Wall' : 'Diagonal';
 // Strongly angled corners (drawn more than about 11 degrees off square, since drawings are rough) are measured from the corner itself.
 // Once everything is measured the solved angle counts too, because the drawing may have been far off.
 const slantIn = (P, i) => G.reflex(P, i) ? 9 : Math.abs(G.cot(G.angle(P, i)));
@@ -22,10 +27,12 @@ function surprise(k, P) {
   const [a, b] = G.ends(k), i = h.from, j = i === a ? b : a, odd = c => !G.reflex(S.pts, c) && slantIn(P, c) > .3;
   return h.e1 != null && odd(i) ? i : h.e2 > 15 && odd(j) ? j : null;
 }
-// Start at a corner that sticks out: from there the dot lands on a wall. The other way round it would need a card.
+// Walls: start at a corner that sticks out, because from there the dot lands on a wall. The other way round needs a card.
+// Diagonals: start where the laser fits, then where no card is needed.
 function dir(k) {
   const [a, b] = G.direction(S.pts, k), out = i => G.reflex(S.pts, i);
-  const cost = i => out(i) ? -1 : G.isWall(k, n()) && slant(i) > .2 ? slant(i) : 0; return cost(b) < cost(a) ? [b, a] : [a, b];
+  if (!G.isWall(k, n())) { const c = (i, j) => 2 * G.blocked(S.pts, i, j) + G.needsCard(S.pts, i, j); return c(b, a) < c(a, b) ? [b, a] : [a, b]; }
+  const cost = i => out(i) ? -1 : slant(i) > .2 ? slant(i) : 0; return cost(b) < cost(a) ? [b, a] : [a, b];
 }
 // How this wall or diagonal should be measured. Stored with the reading, so later changes don't touch it.
 function method(k) {
@@ -41,7 +48,7 @@ function method(k) {
 // Made-up room for trying the flow. The sketch is deliberately a poor likeness of it.
 const TRUE = [[0, 0], [4230, 60], [4150, 2700], [2950, 3640], [-90, 3520]];
 const ROUGH = [[-.36, -.3], [.33, -.33], [.36, .1], [.14, .3], [-.33, .27]];
-const fresh = () => ({ step: 'draw', pts: [], tool: usual(), choosing: false, sheet: null, how: {}, meas: {}, skip: {}, plan: [], cur: null, typed: '', demo: false, back: false });
+const fresh = () => ({ step: 'draw', pts: [], tool: usual(), choosing: false, sheet: null, how: {}, meas: {}, turns: {}, corners: null, skip: {}, plan: [], cur: null, typed: '', demo: false, back: false });
 let S = fresh(), sol = null, shown = null, t0 = performance.now(), path = null, drag = null, note = '', dirty = true;
 
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch {} };
@@ -50,23 +57,34 @@ const n = () => S.pts.length, walls = () => S.pts.map((_, i) => G.key(i, (i + 1)
 const asking = () => !S.tool || S.choosing || S.tool.kind === 'tape';
 const metres = mm => (mm / 1000).toFixed(3);
 const wallsDone = () => walls().every(k => k in S.meas || S.skip[k]);
+// How closely the walls close up if every corner is 90 degrees, in mm. Null when that isn't a likely shape.
+function squareFit() {
+  if (!G.canBeSquare(S.pts) || S.pts.some((_, i) => { const a = G.angle(S.pts, i) * 180 / Math.PI; return Math.abs(a - (a > 180 ? 270 : 90)) > 30; })) return null;
+  const q = G.square(S.pts, Object.fromEntries(Object.entries(S.meas).filter(([k]) => G.isWall(k, n()))), { ...tools(), turns: G.squareTurns(S.pts) });
+  return q.gap != null && q.ok ? Math.max(1, Math.round(q.gap)) : null;
+}
+// Three measured walls already fix a triangle.
+const cornersOpen = () => n() > 3 || walls().some(k => !(k in S.meas));
 
-function resolve() { sol = n() > 2 ? (S.step === 'result' ? G.check(S.pts, S.meas, tools()) : G.solve(S.pts, S.meas, tools())) : null; }
-function clearMeas() { S.meas = {}; S.how = {}; S.skip = {}; S.plan = []; S.cur = null; S.known = false; S.again = {}; S.redoing = S.kept = null; shown = null; }
+function resolve() { sol = n() > 2 ? (S.step === 'result' ? (S.corners === 'square' ? G.square : G.check)(S.pts, used(), tools()) : G.solve(S.pts, used(), tools())) : null; }
+function clearMeas() { S.meas = {}; S.turns = {}; S.corners = null; S.how = {}; S.skip = {}; S.plan = []; S.cur = null; S.known = false; S.again = {}; S.redoing = S.kept = null; shown = null; }
 
 // Work out what to ask for next.
 function advance() {
   S.typed = ''; S.redoing = S.kept = null;
   if (S.back) { S.back = false; }
   if (!wallsDone()) S.plan = walls();
+  else if (!S.corners && cornersOpen()) { S.step = 'corners'; S.cur = null; return go(); }
+  else if (S.corners === 'square') S.plan = walls();
+  else if (S.corners === 'angle') S.plan = [...walls(), ...S.pts.map((_, i) => 'a' + i)];
   else {
-    const P = G.solve(S.pts, S.meas, tools()).P, diag = Object.keys(S.meas).filter(k => !G.isWall(k, n()));
-    const planned = S.plan.filter(k => !G.isWall(k, n()));
+    S.corners = 'diag'; const P = G.solve(S.pts, used(), tools()).P, diag = Object.keys(S.meas).filter(k => !G.isWall(k, n()));
+    const planned = S.plan.filter(k => !G.isWall(k, n()) && !G.isCorner(k));
     if (!planned.length || planned.some(k => S.skip[k])) S.plan = [...walls(), ...G.pickDiagonals(P, diag, S.skip)];
   }
-  S.cur = S.plan.find(k => !(k in S.meas) && !S.skip[k]) || null;
+  S.cur = S.plan.find(k => !has(k) && !S.skip[k]) || null;
   if (!S.cur && wallsDone()) {
-    const P = G.solve(S.pts, S.meas, tools()).P; S.known = true; S.again = S.again || {};
+    const P = G.solve(S.pts, used(), tools()).P; S.known = true; S.again = S.again || {};
     const k = walls().find(k => k in S.meas && !S.again[k] && surprise(k, P) != null);
     if (k) { S.again[k] = L(surprise(k, P)); S.cur = S.redoing = k; }
   }
@@ -76,11 +94,17 @@ function advance() {
 function go() { t0 = performance.now(); note = ''; resolve(); save(); render(); }
 
 const demoReading = k => {
+  if (G.isCorner(k)) return (G.angle(TRUE, G.cornerOf(k)) * 180 / Math.PI).toFixed(1);
   const [a, b] = G.ends(k), noise = ((a * 7 + b * 13) % 5) - 2;
   return metres(G.toReading(TRUE, k, method(k), G.dist(TRUE[a], TRUE[b])) + noise);
 };
 
 function enter() {
+  if (G.isCorner(S.cur)) {
+    const d = parseFloat(S.typed);
+    if (!(d >= 10 && d < 180)) { note = 'Type the angle in degrees, for example 91.5.'; return render(); }
+    S.turns[S.cur] = d; delete S.skip[S.cur]; return advance();
+  }
   const v = Math.round(parseFloat(S.typed) * 1000);
   if (!(v >= 50 && v <= 60000)) { note = 'Type the reading in metres, for example 3.482.'; return render(); }
   // Stepping back and pressing Next again isn't a new reading, so keep where it was taken.
@@ -94,14 +118,17 @@ function press(c) {
   note = ''; render();
 }
 function goBack() {
-  const last = list => list.slice().reverse().find(k => k in S.meas || S.skip[k]);
+  const last = list => list.slice().reverse().find(k => has(k) || S.skip[k]);
   if (S.step === 'tool') { if (S.choosing && S.tool && S.tool.kind !== 'tape') S.choosing = false; else S.step = 'draw'; }
   else if (S.step === 'measure' && S.back) { S.back = false; S.step = 'result'; } // was only redoing one reading
   else {
     if (S.redoing) delete S.again[S.redoing]; // ask again on the way forward
-    const prev = last(S.step === 'result' || S.redoing ? S.plan : S.plan.slice(0, S.plan.indexOf(S.cur)));
+    const prev = last(S.step === 'corners' ? walls() : S.step === 'result' || S.redoing ? S.plan : S.plan.slice(0, S.plan.indexOf(S.cur)));
+    // Before the first diagonal or angle comes the question how to do the corners.
+    const ask = S.step !== 'corners' && !S.redoing && cornersOpen() && (S.step === 'result' || !G.isWall(S.cur, n())) && (!prev || G.isWall(prev, n()));
     S.redoing = null;
-    if (prev) { S.step = 'measure'; S.cur = S.kept = prev; S.typed = prev in S.meas ? metres(S.meas[prev]) : ''; delete S.skip[prev]; } else S.step = 'tool';
+    if (ask) { S.step = 'corners'; S.corners = S.cur = null; }
+    else if (prev) { S.step = 'measure'; S.cur = S.kept = prev; S.typed = prev in S.turns ? String(S.turns[prev]) : prev in S.meas ? metres(S.meas[prev]) : ''; delete S.skip[prev]; } else S.step = 'tool';
   }
   go();
 }
@@ -109,9 +136,10 @@ const redo = k => { S.redoing = S.kept = null; S.cur = k; S.typed = ''; S.step =
 
 // ---------- panel ----------
 const btn = (id, text, cls = 'b', more = '') => `<button type="button" class="${cls}" data-do="${id}" ${more}>${text}</button>`;
+const pad = () => `<div class="pad">${[1, 2, 3].map(k => btn('k:' + k, k)).join('')}${btn('k:del', '⌫', 'b', 'aria-label="Delete last digit"')}${[4, 5, 6].map(k => btn('k:' + k, k)).join('')}${btn('enter', 'Next', 'b go')}${[7, 8, 9].map(k => btn('k:' + k, k)).join('')}${btn('k:.', '.', 'b', 'aria-label="Decimal point"')}${btn('k:0', '0', 'b zero')}</div>`;
 function render() {
-  const steps = ['Draw', 'Tool', 'Walls', 'Diagonals', 'Room'];
-  const at = { draw: 0, tool: 1, result: 4 }[S.step] ?? (G.isWall(S.cur, n()) ? 2 : 3);
+  const steps = ['Draw', 'Tool', 'Walls', 'Corners', 'Room'];
+  const at = { draw: 0, tool: 1, corners: 3, result: 4 }[S.step] ?? (G.isWall(S.cur, n()) ? 2 : 3);
   $('nav').innerHTML = steps.map((s, i) => `<span class="${i === at ? 'on' : i < at ? 'was' : ''}" ${i === at ? 'aria-current="step"' : ''}>${s}</span>`).join('');
   $('back').classList.toggle('off', S.step === 'draw'); $('back').disabled = S.step === 'draw';
   const blank = S.step === 'draw' && !n(); $('restart').classList.toggle('off', blank); $('restart').disabled = blank;
@@ -136,32 +164,47 @@ function render() {
       <div class="row">${btn('edit', 'Change its size', 'quiet')}${btn('choose', 'Use something else', 'quiet')}</div>`;
     if (!asking()) panel.querySelector('h1').textContent = t.name;
   }
-  if (S.step === 'measure') {
+  if (S.step === 'corners') {
+    const ok = G.canBeSquare(S.pts), c = G.pickDiagonals(sol.P, [], S.skip).length;
+    const fits = squareFit(), sq = btn('corners:square', `<b>${fits ? 'Yes, all corners are 90°' : 'All corners are 90°'}</b><span>${ok ? 'Nothing more to measure' : 'Not possible with the shape you drew'}</span>`, fits ? 'b pick go' : 'b pick', ok ? '' : 'disabled');
+    panel.innerHTML = `${fits ? `<h1>Are all corners 90°?</h1><p>It looks like it: your walls close to within ${fits} mm that way. A room that leans can close too, so measure if you’re not sure.</p>${sq}` : '<h1>How do you want to measure the corners?</h1>'}
+      ${c ? btn('corners:diag', `<b>Measure diagonals</b><span>Most exact. ${c === 1 ? 'One measurement' : c + ' measurements'} across the room.</span>`, 'b pick') : ''}
+      ${btn('corners:angle', '<b>Type in the angles</b><span>With an angle finder, one corner at a time</span>', 'b pick')}
+      ${fits ? '' : sq}`;
+  }
+  if (S.step === 'measure' && G.isCorner(S.cur)) {
+    const i = G.cornerOf(S.cur);
+    panel.innerHTML = `<h1>Corner ${L(i)}</h1><p>${G.reflex(S.pts, i) ? `This corner sticks out. Put the angle finder around it, flat against both walls, and type the angle.` : `Put the angle finder in corner ${L(i)}, flat against both walls, and type the angle.`}</p>${say}
+      <div id="read"><span id="num" class="${S.typed ? '' : 'none'}">${S.typed || '0.0'}°</span><span>${i + 1} of ${n()}</span></div>${pad()}
+      <div class="row">${btn('skip', 'Can’t measure this', 'quiet')}${btn('right', 'It’s 90°', 'quiet')}${S.demo ? btn('fill', 'Example', 'quiet', 'aria-label="Use the example reading"') : ''}</div>`;
+  } else if (S.step === 'measure') {
     const [a, b] = dir(S.cur), M = method(S.cur), wall = G.isWall(S.cur, n()), tape = S.tool.kind === 'tape', side = S.tool.side ? ' (screen sideways)' : '';
     const same = S.plan.filter(k => G.isWall(k, n()) === wall), num = same.indexOf(S.cur) + 1;
     const how = tape ? `Hold the end of the tape in corner ${L(a)} and read it at ${L(b)}.`
       : wall ? (G.reflex(S.pts, a) ? `Hold the laser${side} beside the wall, with its bottom edge level with corner ${L(a)}. ` : M.e1 == null ? `Put the laser${side} in corner ${L(a)}. ` : `Hold the bottom edge${side} against the wall near ${L(a)}. `)
         + (G.reflex(S.pts, b) ? `Point along the wall at a card held at ${L(b)}.` : M.e2 === M.e1 ? `Point at the wall near ${L(b)}.` : `Point right beside corner ${L(b)}.`)
-      : (G.reflex(S.pts, a) ? `Hold the bottom edge against corner ${L(a)}. ` : `Push the laser${side} into corner ${L(a)} until both bottom corners touch. `) + `Turn it until the dot lands in corner ${L(b)}.`;
+      : (G.seat(sol.P, a, b, M.w).side ? `Hold one bottom corner of the laser${side} against corner ${L(a)}. ` : G.reflex(sol.P, a) ? `Hold the bottom edge${side} against corner ${L(a)}. ` : `Push the laser${side} into corner ${L(a)} until both bottom corners touch. `) + (G.reflex(sol.P, b) && !G.needsCard(sol.P, a, b) ? `Turn it until the dot lands on the wall right beside corner ${L(b)}.` : `Turn it until the dot lands in corner ${L(b)}.`);
     const redoing = S.redoing === S.cur, linked = S.tool.link && Laser.state === 'on';
-    const card = !tape && !wall && G.reflex(S.pts, b) ? ` Hold a card at ${L(b)} to aim at.` : wall && !tape && num === 1 ? ' Red streak along the wall? Move away from it a little.' : '';
+    const card = !tape && !wall && G.needsCard(sol.P, a, b) ? ` Hold a card at ${L(b)} to aim at.` : wall && !tape && num === 1 ? ' Red streak along the wall? Move away from it a little.' : '';
     panel.innerHTML = `<h1>${wall ? 'Wall' : 'Diagonal'} ${L(a)} to ${L(b)}${redoing ? ', once more' : ''}</h1><p>${redoing ? `Corner ${S.again[S.cur]} is more angled than you drew it. ` : ''}${how}${card}${linked && num === 1 && wall ? ' Then press the laser’s button: the number goes in by itself.' : ''}</p>${S.tool.link && !linked ? btn('relink', 'Laser not connected. Tap to connect', 'b link') : ''}${say}
       <div id="read"><span id="num" class="${S.typed ? '' : 'none'}">${S.typed || '0.000'} m</span><span>${num} of ${same.length}</span></div>
-      <div class="pad">${[1, 2, 3].map(k => btn('k:' + k, k)).join('')}${btn('k:del', '⌫', 'b', 'aria-label="Delete last digit"')}${[4, 5, 6].map(k => btn('k:' + k, k)).join('')}${btn('enter', 'Next', 'b go')}${[7, 8, 9].map(k => btn('k:' + k, k)).join('')}${btn('k:.', '.', 'b', 'aria-label="Decimal point"')}${btn('k:0', '0', 'b zero')}</div>
+      ${pad()}
       <div class="row">${btn('skip', 'Can’t measure this', 'quiet')}${tape ? btn('swap', 'Change tool', 'quiet') : btn('quick', 'Laser settings', 'quiet')}${S.demo ? btn('fill', 'Example', 'quiet', 'aria-label="Use the example reading"') : ''}</div>`;
   }
   if (S.step === 'result') {
-    const r = sol, off = Math.round(r.off), list = Object.keys(S.meas).sort((x, y) => S.plan.indexOf(x) - S.plan.indexOf(y));
-    const head = r.ok ? (r.spare > 0 ? 'The measurements agree' : r.spare === 0 ? 'This is your room' : 'Nearly there') : 'Something doesn’t fit';
-    const text = r.ok
+    const r = sol, off = Math.round(r.off), sq = S.corners === 'square', list = [...Object.keys(S.meas), ...Object.keys(S.turns)].filter(counts).sort((x, y) => S.plan.indexOf(x) - S.plan.indexOf(y));
+    const head = sq && r.spare >= 0 ? (r.ok ? 'This is your room' : 'The walls don’t meet') : r.ok ? (r.spare > 0 ? 'The measurements agree' : r.spare === 0 ? 'This is your room' : 'Nearly there') : 'Something doesn’t fit';
+    const text = sq && r.spare >= 0 ? (r.ok ? `Drawn with every corner at 90°.${r.gap == null ? '' : ` The walls close to within ${Math.max(1, off)} mm.`} The corners themselves weren’t measured.` : `With every corner at 90° they miss each other by ${off < 1000 ? off + ' mm' : (off / 1000).toFixed(1) + ' m'}. Either a wall reading is wrong, or the corners aren’t all square.`)
+      : r.deg ? `One angle is off by roughly ${r.off.toFixed(1)}°. Measure the marked ${r.suspects.length > 1 ? 'ones again, one at a time.' : 'one again.'}`
+      : r.ok
       ? (r.spare > 0 ? `All ${list.length} readings fit together to within ${Math.max(1, off)} mm.${r.all ? '' : ' A few have no second reading to confirm them.'}` : r.spare === 0 ? 'There was no spare measurement to check it with, so a wrong reading wouldn’t show.' : 'Too few measurements to be sure of the corners. Some angles still come from your drawing.')
       : r.edge ? `${name(r.edge)} is the likeliest: it’s out by about ${off} mm, roughly the length of your laser. Was it measured from the wrong edge?` : r.spare > 0 ? `One reading is off by roughly ${off < 1000 ? off + ' mm' : (off / 1000).toFixed(1) + ' m'}. ${r.tied ? 'It could be any of several, so start with the marked ones.' : r.suspects.length > 1 ? 'Measure the marked ones again, one at a time.' : 'Measure the marked one again.'}` : 'These lengths can’t form a closed room. Measure the walls again.';
     panel.innerHTML = `<h1>${head}</h1><p>${text}</p>
       <div class="facts"><div><b>${(Math.abs(G.area(r.P)) / 1e6).toFixed(2)} m²</b><span>floor area</span></div><div><b>${(r.P.reduce((s, p, i) => s + G.dist(p, r.P[(i + 1) % n()]), 0) / 1000).toFixed(2)} m</b><span>around the walls</span></div></div>
       <p>Tap a reading to measure it again. The small numbers are the corner corrections.</p>
-      <ul>${list.map(k => { const g = Math.round(r.targets[k] - S.meas[k]); return `<li class="${r.suspects.includes(k) ? 'bad' : ''}"><button type="button" data-do="redo:${k}"><span>${G.isWall(k, n()) ? 'Wall' : 'Diagonal'} ${name(k)}</span><small>${g ? (g > 0 ? '+' : '−') + Math.abs(g) + ' mm' : ''}</small><b>${metres(r.targets[k])} m</b></button></li>`; }).join('')}
-      ${Object.keys(S.skip).map(k => `<li><button type="button" data-do="redo:${k}"><span>${G.isWall(k, n()) ? 'Wall' : 'Diagonal'} ${name(k)}</span><small>skipped</small><b></b></button></li>`).join('')}</ul>
-      <div class="row">${btn('copy', 'Copy numbers')}${btn('restart', 'New room', 'b go')}</div>`;
+      <ul>${list.map(k => { const c = G.isCorner(k), g = c ? 0 : Math.round(r.targets[k] - S.meas[k]); return `<li class="${r.suspects.includes(k) ? 'bad' : ''}"><button type="button" data-do="redo:${k}"><span>${kind(k)} ${name(k)}</span><small>${g ? (g > 0 ? '+' : '−') + Math.abs(g) + ' mm' : ''}</small><b>${c ? S.turns[k] + '°' : metres(r.targets[k]) + ' m'}</b></button></li>`; }).join('')}
+      ${Object.keys(S.skip).filter(counts).map(k => `<li><button type="button" data-do="redo:${k}"><span>${kind(k)} ${name(k)}</span><small>skipped</small><b></b></button></li>`).join('')}</ul>
+      <div class="row">${btn('copy', 'Copy numbers')}${btn('restart', 'New room', 'b go')}</div>${cornersOpen() ? btn('recorner', 'Measure the corners another way', 'quiet') : ''}`;
   }
 }
 
@@ -207,7 +250,7 @@ function drawSheet() {
       <div class="row">${btn('use-token', 'Connect', 'b go')}</div>`;
   if (q.view === 'link') sheet.innerHTML = `${sheetBack}<h1 id="sheet-title">Connecting</h1><p>Make sure the laser’s Bluetooth is on.</p><p id="q-say" role="status"></p><div id="q-more"></div>`;
   if (q.view === 'restart') {
-    const c = Object.keys(S.meas).length;
+    const c = Object.keys(S.meas).length + Object.keys(S.turns).length;
     sheet.innerHTML = `${sheetBack}<h1 id="sheet-title">Start a new room?</h1><p>This clears the drawing and ${c === 1 ? 'your reading' : `all ${c} readings`}. Your laser stays set up.</p>
       <div class="row">${btn('wipe', 'Clear and restart', 'b go')}</div>`;
   }
@@ -246,7 +289,7 @@ Laser.onstate = () => { if (S.tool?.link && S.step === 'measure') render(); };
 // Show the number for a moment, then move on. Pressing the laser again within that moment replaces it.
 let settle = 0;
 Laser.onreading = mm => {
-  if (S.step !== 'measure' || S.sheet || !S.tool?.link) return;
+  if (S.step !== 'measure' || G.isCorner(S.cur) || S.sheet || !S.tool?.link) return;
   clearTimeout(settle); const k = S.cur, was = S.typed = metres(mm); note = ''; render();
   settle = setTimeout(() => { if (S.step === 'measure' && S.cur === k && S.typed === was && !S.sheet) enter(); }, 1000);
 };
@@ -310,10 +353,13 @@ function tap(b) {
   if (d === 'demo') { S.pts = ROUGH.map(p => [...p]); S.demo = true; clearMeas(); go(); }
   if (d === 'tool') { S.step = 'tool'; go(); }
   if (d === 'start') advance();
+  if (d === 'corners') { S.corners = v; S.known = false; S.plan = walls(); advance(); }
+  if (d === 'recorner') { S.corners = S.cur = null; S.step = 'corners'; go(); }
+  if (d === 'right') { S.typed = '90'; enter(); }
   if (d === 'fill') { S.typed = demoReading(S.cur); note = ''; render(); }
-  if (d === 'skip') { if (S.redoing !== S.cur) { S.skip[S.cur] = 1; delete S.meas[S.cur]; } advance(); }
+  if (d === 'skip') { if (S.redoing !== S.cur) { S.skip[S.cur] = 1; delete S.meas[S.cur]; delete S.turns[S.cur]; } advance(); }
   if (d === 'redo') redo(v);
-  if (d === 'restart') { if (Object.keys(S.meas).length) show('restart'); else startOver(); }
+  if (d === 'restart') { if (Object.keys(S.meas).length + Object.keys(S.turns).length) show('restart'); else startOver(); }
   if (d === 'wipe') startOver();
   if (d === 'copy') {
     const text = Object.keys(sol.targets).map(k => `${G.isWall(k, n()) ? 'Wall' : 'Diagonal'} ${name(k)}: ${metres(sol.targets[k])} m`).concat(sol.P.map((_, i) => `Corner ${L(i)}: ${(G.angle(sol.P, i) * 180 / Math.PI).toFixed(1)}°`)).join('\n');
@@ -527,7 +573,7 @@ function drawMeasure(t) {
   const far = e => Math.min(big * (e <= 15 ? .16 : e < 100 ? .75 : e < 300 ? 1.1 : 1.7), Math.max(tight, w * .6)), s = place(w, far(T.e1 || 0), far(T.e2 || 0));
   const out = T.side ? (wall ? inward : s.u[0] >= 0 ? 1 : -1) : 0;
   const spin = (v, a) => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a)];
-  const start = Math.min(len * .45, big * 1.8) * (1 - seatT), aim = tape ? s.u : G.unit(G.sub(s.dot || P[j], s.at)), off = tape ? 0 : (1 - turn) * .16 * (wall ? inward : 1);
+  const start = Math.min(len * .45, big * 1.8) * (1 - seatT), aim = tape ? s.u : G.unit(G.sub(s.dot || P[j], s.at)), ways = G.clearance(P, i, j), off = tape ? 0 : (1 - turn) * .16 * (wall ? inward : ways[1] > ways[0] ? 1 : -1); // turn in from the open side, never through a wall
   const u = spin(aim, off), at = G.add(s.at, aim, start);
   // Where does the beam land in this room?
   const land = () => {
@@ -537,7 +583,8 @@ function drawMeasure(t) {
     return best < 1e9 ? G.add(o, u, best) : P[j];
   };
   const spotAt = land(), tgt = pr(spotAt, h * .55);
-  if (!tape && G.reflex(P, j)) { const c = G.add(P[j], s.u, big * .06), v = wall ? [IN[0] * far(T.e1 || 50) * 1.4, IN[1] * far(T.e1 || 50) * 1.4] : [-s.u[1] * big * .3, s.u[0] * big * .3]; paint([pr(G.add(c, v)), pr(G.add(c, v, -1)), pr(G.add(c, v, -1), up * .9), pr(G.add(c, v), up * .9)], C.bg, C.line, 1); }
+  const card = G.reflex(P, j) && (wall || G.needsCard(P, i, j));
+  if (!tape && card) { const c = G.add(P[j], s.u, big * .06), v = wall ? [IN[0] * far(T.e1 || 50) * 1.4, IN[1] * far(T.e1 || 50) * 1.4] : [-s.u[1] * big * .3, s.u[0] * big * .3]; paint([pr(G.add(c, v)), pr(G.add(c, v, -1)), pr(G.add(c, v, -1), up * .9), pr(G.add(c, v), up * .9)], C.bg, C.line, 1); }
   const wayBack = u[1] < -.2, draw = bare => solid(pr, at, u, w, tape ? w : big, h, { side: out, tape, bare, press: still.matches ? 0 : down });
   let o; const ray = () => { if (beam > 0) { const e = G.add(o.nose, G.sub(tgt, o.nose), beam); glow(o.nose, e); if (beam >= 1) { if (hit) { const z = still.matches ? 0 : (t * 1.5) % 1; ctx.globalAlpha = 1 - z; disc(tgt, 4 + z * 12, null, C.red, 2); ctx.globalAlpha = 1; } redDot(tgt, 4.5); } } };
   o = draw(); ray(); if (wayBack) draw(true);
@@ -569,7 +616,7 @@ function drawMeasure(t) {
     corner(i, v);
     if (tape) return paint([v(P[i]), v(G.add(P[i], g.u, 500))], null, C.red, 5);
     // Turn about whichever bottom corner is resting in the room's corner.
-    const N = [-g.u[1], g.u[0]], side = wall ? (E1 == null ? -inward : G.angle(P, i) < Math.PI / 2 ? inward : -inward) : 0, pivot = G.add(g.at, N, side * tw / 2), rear = G.add(G.add(pivot, [-real[1], real[0]], -side * tw / 2), g.u, 60 * (1 - seatT)), p = v(rear);
+    const N = [-g.u[1], g.u[0]], side = wall ? (E1 == null ? -inward : G.angle(P, i) < Math.PI / 2 ? inward : -inward) : g.side || 0, pivot = G.add(g.at, N, side * tw / 2), rear = G.add(G.add(pivot, [-real[1], real[0]], -side * tw / 2), g.u, 60 * (1 - seatT)), p = v(rear);
     if (beam > 0) glow(p, v(G.add(rear, real, tl + 400 * beam)));
     solid(v, rear, real, tw, tl, 0, { side: out, press: still.matches ? 0 : down });
     if (seatT >= 1) (wall ? [pivot] : g.near ? [G.add(g.at, N, tw / 2), G.add(g.at, N, -tw / 2)] : [g.at]).forEach(q => disc(v(q), 5, C.red, C.bg, 1.5));
@@ -580,12 +627,36 @@ function drawMeasure(t) {
     lens(j, cy2, () => {
       const V = P[j], m = Math.atan2(...G.sub(P[(j + 1) % n()], V).reverse()) + G.angle(P, j) / 2, zz = R / 90, mid = G.add(V, [Math.cos(m), Math.sin(m)], 38), v = p => [cx + (p[0] - mid[0]) * zz, cy2 + (p[1] - mid[1]) * zz];
       corner(j, v);
-      if (G.reflex(P, j)) { const a = wall ? G.add(V, dw, 3) : G.add(V, [-u[1], u[0]], -45), b = wall ? G.add(a, IN, 85) : G.add(V, [-u[1], u[0]], 45); paint([v(a), v(b)], null, C.shade, 10); paint([v(a), v(b)], null, C.bg, 6); }
-      const goal = G.sub(g.dot, V), miss = G.sub(spotAt, s.dot), dd = Math.hypot(...miss), q = v(G.add(G.add(V, goal), G.unit(miss), Math.min(dd * .25, 40)));
+      if (card) { const a = wall ? G.add(V, dw, 3) : G.add(V, [-u[1], u[0]], -45), b = wall ? G.add(a, IN, 85) : G.add(V, [-u[1], u[0]], 45); paint([v(a), v(b)], null, C.shade, 10); paint([v(a), v(b)], null, C.bg, 6); }
+      const beside = !wall && G.reflex(P, j) && !card, [c1, c2] = G.clearance(P, j, i), goal = beside ? G.add([0, 0], G.unit(G.sub(P[(j + (c1 < c2 ? 1 : n() - 1)) % n()], V)), 6) : G.sub(g.dot, V), miss = G.sub(spotAt, s.dot), dd = Math.hypot(...miss), q = v(G.add(G.add(V, goal), G.unit(miss), Math.min(dd * .25, 40)));
       if (beam >= 1) { glow(G.add(q, u, -R * 3), q); redDot(q, 5.5); }
     });
-    cap(!hit ? `Turn towards ${L(j)}` : !wall ? `Dot in ${L(j)}` : G.reflex(P, j) ? `Card at ${L(j)}` : T.e2 === T.e1 ? `Dot near ${L(j)}` : `Dot beside ${L(j)}`, cy2 + R + 13);
+    cap(!hit ? `Turn towards ${L(j)}` : card ? `Card at ${L(j)}` : !wall ? `Dot ${G.reflex(P, j) ? 'beside' : 'in'} ${L(j)}` : T.e2 === T.e1 ? `Dot near ${L(j)}` : `Dot beside ${L(j)}`, cy2 + R + 13);
   }
+}
+
+// The room with its corner angles marked. While measuring one, a close-up shows the angle finder in place.
+function drawCorners(t) {
+  const P = shown, c = S.step === 'measure' ? G.cornerOf(S.cur) : null, R = Math.max(44, Math.min(84, W * .17)), B = box(P), room = c == null ? W : W - R * 2 - 20;
+  const k = Math.min((room - 90) / (B[2] - B[0]), (H - 84) / (B[3] - B[1])), pr = p => [room / 2 + (p[0] - (B[0] + B[2]) / 2) * k, H / 2 + (p[1] - (B[1] + B[3]) / 2) * k];
+  const from = i => { const d = G.sub(P[(i + 1) % n()], P[i]); return Math.atan2(d[1], d[0]); };
+  // A corner that sticks out is measured around the outside.
+  const wedge = i => G.reflex(P, i) ? [from(i) + G.angle(P, i), from(i) + Math.PI * 2] : [from(i), from(i) + G.angle(P, i)];
+  const arc = (p, r, [a, b], fill, w) => { ctx.beginPath(); ctx.moveTo(...p); ctx.arc(...p, r, a, b); ctx.closePath(); ctx.globalAlpha = .25; ctx.fillStyle = fill; ctx.fill(); ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(...p, r, a, b); ctx.strokeStyle = fill; ctx.lineWidth = w; ctx.stroke(); };
+  paint(P.map(pr), C.ground, C.done, 4);
+  P.forEach((p, i) => { if (c == null || c === i) arc(pr(p), 20, wedge(i), C.red, 2.5); });
+  const tags = P.map((p, i) => { const m = from(i) + G.angle(P, i) / 2, a = pr(p), away = G.reflex(P, i) && (c == null || c === i) ? 34 : 19; return [a[0] - Math.cos(m) * away, a[1] - Math.sin(m) * away]; });
+  tags.forEach((q, i) => { if (c == null || i !== c && G.dist(q, tags[c]) > 23) pin(i, q); }); if (c != null) pin(c, tags[c], true);
+  if (c == null) return;
+  const at = [W - R - 14, H / 2 - 10], go = still.matches ? 1 : ease((t % 5 - .3) / 1.3), w = wedge(c), mid = (w[0] + w[1]) / 2, out = [Math.cos(mid), Math.sin(mid)], V = G.add(at, out, -R * .45), f = from(c), th = G.angle(P, c);
+  shadow(ring(at, R), 14, 0, 4); ctx.save(); ctx.beginPath(); ctx.arc(...at, R, 0, 7); ctx.clip(); ctx.fillStyle = C.line; ctx.fillRect(at[0] - R, at[1] - R, R * 2, R * 2);
+  ctx.beginPath(); ctx.moveTo(...V); ctx.arc(...V, R * 4, f, f + th); ctx.closePath(); ctx.fillStyle = C.ground; ctx.fill();
+  // Two arms that open until they lie flat against both walls. They stay on the room's side of each wall.
+  const s = G.reflex(P, c) ? -1 : 1, a = R * .13, half = (w[1] - w[0]) / 2, sh = a / Math.sin(half), hinge = G.add(V, out, s * sh + (1 - go) * R * .35 * (s > 0 ? 1 : -1)), open = half * (.55 + .45 * go);
+  const arms = [mid - open, mid + open].map(q => G.add(hinge, [Math.cos(q), Math.sin(q)], R * 1.05));
+  for (const e of arms) { paint([hinge, e], null, C.side, a * 2); paint([hinge, e], null, C.edge, a * 1.5); }
+  disc(hinge, a * 1.5, C.case, C.edge, 2); if (go >= 1) { arc(hinge, R * .5, [mid - open, mid + open], C.red, 2.5); }
+  ctx.restore(); disc(at, R, null, C.bg, 4); text(G.reflex(P, c) ? `Around ${L(c)}` : `In ${L(c)}`, Math.min(at[0], W - 62), at[1] + R + 13, 13, C.ink, 600);
 }
 
 function drawResult() {
@@ -593,7 +664,7 @@ function drawResult() {
   const pr = p => [W / 2 + (p[0] - (B[0] + B[2]) / 2) * k, H / 2 + (p[1] - (B[1] + B[3]) / 2) * k];
   ctx.setLineDash([4, 5]); paint([...sol.S, sol.S[0]].map(pr), null, C.soft, 1.5); ctx.setLineDash([]);
   paint(P.map(pr), C.floor, C.ink, 7);
-  for (const q in S.meas) if (!G.isWall(q, n())) { const [a, b] = G.ends(q); paint([pr(P[a]), pr(P[b])], null, sol.suspects.includes(q) ? C.red : C.line, sol.suspects.includes(q) ? 3 : 1.5); }
+  for (const q in used()) if (!G.isWall(q, n())) { const [a, b] = G.ends(q); paint([pr(P[a]), pr(P[b])], null, sol.suspects.includes(q) ? C.red : C.line, sol.suspects.includes(q) ? 3 : 1.5); }
   P.forEach((p, i) => {
     const q = P[(i + 1) % n()], u = G.unit(G.sub(q, p)), a = pr(p), b = pr(q), o = [u[1], -u[0]], m = [(a[0] + b[0]) / 2 + o[0] * (18 + Math.abs(o[0]) * 12), (a[1] + b[1]) / 2 + o[1] * 18];
     halo((G.dist(sol.P[i], sol.P[(i + 1) % n()]) / 1000).toFixed(2), m[0], m[1], 14);
@@ -623,6 +694,7 @@ function frame(now) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.lineJoin = ctx.lineCap = 'round';
   const t = (now - t0) / 1000;
   if (S.step === 'draw') drawDraw(Math.max(0, t)); else if (S.step === 'tool') drawTool(Math.max(0, t));
+  else if (sol && (S.step === 'corners' || S.step === 'measure' && S.cur && G.isCorner(S.cur))) drawCorners(Math.max(0, t));
   else if (S.step === 'measure' && sol && S.cur) drawMeasure(Math.max(0, t)); else if (S.step === 'result' && sol) drawResult();
 }
 
@@ -631,7 +703,14 @@ function boot(d) {
   S = fresh();
   let old = d && d.step ? d : null;
   if (!old) try { old = JSON.parse(localStorage.getItem(STORE)); } catch {}
-  if (old && Array.isArray(old.pts) && old.step) S = { ...fresh(), ...old };
+  if (old && Array.isArray(old.pts) && old.step) {
+    S = { ...fresh(), ...old };
+    // Rooms from before the corner question: carry on with diagonals if any were done, otherwise ask.
+    if (old.corners === undefined && old.pts.length > 2) {
+      if (S.step === 'result' || [...Object.keys(S.meas), ...Object.keys(S.skip)].some(k => !G.isWall(k, n()))) S.corners = 'diag';
+      else if (S.step === 'measure' && S.cur && !G.isWall(S.cur, n())) { S.step = 'corners'; S.cur = null; }
+    }
+  }
   if (S.tool && 'xiaomi other tape'.includes(S.tool.kind) && !S.tool.id && S.tool.kind !== 'laser') {
     const o = S.tool, was = o.kind === 'tape' ? held(null) : { kind: 'laser', w: o.w, h: o.w * .6, l: o.l, ref: o.ref };
     for (const k in S.meas) S.how[k] ??= was;
