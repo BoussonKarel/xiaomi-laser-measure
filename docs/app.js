@@ -46,6 +46,8 @@ let S = fresh(), sol = null, shown = null, t0 = performance.now(), path = null, 
 
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch {} };
 const n = () => S.pts.length, walls = () => S.pts.map((_, i) => G.key(i, (i + 1) % n()));
+// Only a laser has settings worth showing on the tool screen.
+const asking = () => !S.tool || S.choosing || S.tool.kind === 'tape';
 const metres = mm => (mm / 1000).toFixed(3);
 const wallsDone = () => walls().every(k => k in S.meas || S.skip[k]);
 
@@ -93,7 +95,7 @@ function press(c) {
 }
 function goBack() {
   const last = list => list.slice().reverse().find(k => k in S.meas || S.skip[k]);
-  if (S.step === 'tool') { if (S.choosing && S.tool) S.choosing = false; else S.step = 'draw'; }
+  if (S.step === 'tool') { if (S.choosing && S.tool && S.tool.kind !== 'tape') S.choosing = false; else S.step = 'draw'; }
   else if (S.step === 'measure' && S.back) { S.back = false; S.step = 'result'; } // was only redoing one reading
   else {
     if (S.redoing) delete S.again[S.redoing]; // ask again on the way forward
@@ -126,15 +128,13 @@ function render() {
   }
   if (S.step === 'tool') {
     const t = S.tool;
-    if (!t || S.choosing) panel.innerHTML = `<h1>How do you want to measure?</h1>
-      ${btn('manual', '<b>Manual measurement</b><span>Type in readings from any laser or tape measure</span>', 'b pick')}
+    if (asking()) panel.innerHTML = `<h1>How do you want to measure?</h1>
+      ${btn('manual', '<b>Manual measurement</b><span>Type in each number yourself</span>', 'b pick')}
       ${btn('connect', '<b>Connected laser measure</b><span>Readings go in by themselves</span>', 'b pick')}`;
-    else if (t.kind === 'tape') panel.innerHTML = `<h1>Tape measure</h1><p>A tape reaches right into the corner, so nothing needs adding.</p>
-      <div class="row">${btn('start', 'Next', 'b go')}</div>${btn('choose', 'Use something else', 'quiet')}`;
     else panel.innerHTML = `<h1></h1>${quick()}
       <div class="row">${btn('start', 'Next', 'b go')}</div>
       <div class="row">${btn('edit', 'Change its size', 'quiet')}${btn('choose', 'Use something else', 'quiet')}</div>`;
-    if (t && !S.choosing && t.kind !== 'tape') panel.querySelector('h1').textContent = t.name;
+    if (!asking()) panel.querySelector('h1').textContent = t.name;
   }
   if (S.step === 'measure') {
     const [a, b] = dir(S.cur), M = method(S.cur), wall = G.isWall(S.cur, n()), tape = S.tool.kind === 'tape', side = S.tool.side ? ' (screen sideways)' : '';
@@ -180,8 +180,8 @@ function drawSheet() {
   if (!q) { if (sheet.open) sheet.close(); return; }
   if (q.view === 'list') {
     const all = lasers(q.draft?.from);
-    sheet.innerHTML = `${sheetBack}<h1 id="sheet-title">${q.draft?.from ? 'Which laser?' : 'What are you measuring with?'}</h1>${all.map((t, i) => btn('laser-pick:' + i, `<b></b><span>${shelf.list.includes(t) ? 'Set up' : 'Sizes already filled in'}: ${+t.w} × ${+t.t} × ${+t.l} mm</span>`, 'b pick')).join('')}
-      ${btn('laser-new', '<b>Another laser</b><span>You enter its size once</span>', 'b pick')}${q.draft?.from ? '' : btn('tape', '<b>Tape measure</b><span>Easier with someone holding the other end</span>', 'b pick')}`;
+    sheet.innerHTML = `${sheetBack}<h1 id="sheet-title">Which laser?</h1>${all.map((t, i) => btn('laser-pick:' + i, `<b></b><span>${shelf.list.includes(t) ? 'Set up' : 'Sizes already filled in'}: ${+t.w} × ${+t.t} × ${+t.l} mm</span>`, 'b pick')).join('')}
+      ${btn('laser-new', '<b>Another laser</b><span>You enter its size once</span>', 'b pick')}`;
     all.forEach((t, i) => { sheet.querySelectorAll('.pick b')[i].textContent = t.name; });
   }
   if (q.view === 'edit') {
@@ -251,7 +251,8 @@ Laser.onreading = mm => {
   settle = setTimeout(() => { if (S.step === 'measure' && S.cur === k && S.typed === was && !S.sheet) enter(); }, 1000);
 };
 function act(d, v) {
-  if (d === 'manual') { show('list'); return true; }
+  // Typing it in works like a tape: corner to corner, nothing to set up.
+  if (d === 'manual') { adopt({ kind: 'tape' }); advance(); return true; }
   if (d === 'connect') { show('connect'); return true; }
   if (d === 'keys') { if (lasers(true).length) show('list', { from: 'connect' }); else act('laser-new', 'connect'); return true; }
   if (d === 'xiaomi') { if (Laser.token()) link(); else show('pair'); return true; }
@@ -264,7 +265,6 @@ function act(d, v) {
     Laser.keep(v); link(); return true;
   }
   if (d === 'relink') { if (Laser.token()) link({ again: true }); else show('pair'); return true; }
-  if (d === 'tape') { show(null); adopt({ kind: 'tape' }); return true; }
   if (d === 'choose') { S.choosing = true; go(); return true; }
   if (d === 'swap') { show(null); S.step = 'tool'; S.choosing = true; go(); return true; }
   if (d === 'laser-pick') {
@@ -417,7 +417,7 @@ function drawDraw(t) {
 
 function drawTool(t) {
   if (still.matches) t = 2;
-  const q = S.sheet?.view === 'edit' ? S.sheet.draft : null, ask = !q && (!S.tool || S.choosing), T = q ? { w: +q.w, h: +q.t, l: +q.l, ref: 'back' } : ask ? { w: 35, h: 21, l: 80, ref: 'back' } : held();
+  const q = S.sheet?.view === 'edit' ? S.sheet.draft : null, ask = !q && asking(), T = q ? { w: +q.w, h: +q.t, l: +q.l, ref: 'back' } : ask ? { w: 35, h: 21, l: 80, ref: 'back' } : held();
   const tape = !q && !ask && T.kind === 'tape', c = (v, a, b, d) => Math.max(a, Math.min(b, v || d));
   const w = tape ? 60 : c(T.w, 5, 150, 40), l = tape ? 60 : c(T.l, 20, 400, 90), h = tape ? 24 : c(T.h, 5, 150, 22);
   // On a phone the pop-up covers part of the drawing, so stay above it.

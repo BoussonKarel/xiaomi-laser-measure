@@ -8,7 +8,7 @@ Animated drawings show how to hold the laser for every reading.
 ## How it works
 
 1. **Draw** the rough shape of the room with your finger.
-2. **Choose how to measure.** *Manual measurement*: type in readings from any laser or tape measure.
+2. **Choose how to measure.** *Manual measurement*: type in each number, measured corner to corner.
    *Connected laser measure*: the Xiaomi laser over Bluetooth, or any laser with a keyboard mode.
 3. **Walls**: the app highlights one at a time.
 4. **Diagonals**: it picks the ones that fix the real corner angles, plus extra ones as a check.
@@ -35,6 +35,13 @@ No build step. To run it locally: `python -m http.server 8000` in this folder, t
 | `geometry.js` | Works out the room from the readings, and finds readings that don't fit |
 | `laser.js` | Xiaomi laser over Web Bluetooth |
 | `sw.js`, `manifest.webmanifest` | Home-screen install and offline use |
+
+## Open questions
+
+- **Diagonals typed in from a laser under *Manual measurement*.** Manual assumes a tape measure, which reaches
+  right into the corner. A laser doesn't fit in there, so its diagonals read short: up to about 2 cm with the
+  35 mm wide Xiaomi. *Connected laser measure* corrects for this, Manual doesn't. Undecided: leave it, or
+  ask about it somewhere without bringing back an extra step for everyone?
 
 ## The earlier version
 
