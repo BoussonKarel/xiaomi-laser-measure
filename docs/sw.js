@@ -14,7 +14,8 @@ self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== 'GET' || (url.origin !== location.origin && !FONTS.includes(url.hostname))) return;
   const saved = () => caches.match(req, { ignoreSearch: url.origin === location.origin }).then(hit => hit || (req.mode === 'navigate' ? caches.match('index.html') : undefined) || Response.error());
-  e.respondWith(fetch(req).then(res => {
+  // GitHub Pages lets browsers reuse files for 10 minutes. Ask whether there is a newer one instead.
+  e.respondWith(fetch(req, url.origin === location.origin ? { cache: 'no-cache' } : {}).then(res => {
     if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(c => c.put(req, copy))); }
     return res;
   }, saved));
