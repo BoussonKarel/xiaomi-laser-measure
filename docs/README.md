@@ -13,7 +13,8 @@ Animated drawings show how to hold the laser for every reading.
 3. **Walls**: the app highlights one at a time.
 4. **Corners**: choose how. *Diagonals* are the most exact: the app picks the ones that fix the real corner
    angles, plus extra ones as a check, and starts each from the end where the laser fits. *Angles* are typed
-   in from an angle finder. *All corners are 90°* needs nothing more, and is suggested when the walls close up that way.
+   in from an angle finder. *All corners are 90°* needs nothing more, and is suggested when the walls close up that way,
+   or greyed out when they miss each other by more than 10 cm.
 5. **Room**: the real shape, wall lengths, corner angles and floor area. If readings contradict
    each other, it says which to measure again.
 

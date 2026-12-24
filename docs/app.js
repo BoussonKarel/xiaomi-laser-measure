@@ -57,12 +57,14 @@ const n = () => S.pts.length, walls = () => S.pts.map((_, i) => G.key(i, (i + 1)
 const asking = () => !S.tool || S.choosing || S.tool.kind === 'tape';
 const metres = mm => (mm / 1000).toFixed(3);
 const wallsDone = () => walls().every(k => k in S.meas || S.skip[k]);
-// How closely the walls close up if every corner is 90 degrees, in mm. Null when that isn't a likely shape.
-function squareFit() {
-  if (!G.canBeSquare(S.pts) || S.pts.some((_, i) => { const a = G.angle(S.pts, i) * 180 / Math.PI; return Math.abs(a - (a > 180 ? 270 : 90)) > 30; })) return null;
-  const q = G.square(S.pts, Object.fromEntries(Object.entries(S.meas).filter(([k]) => G.isWall(k, n()))), { ...tools(), turns: G.squareTurns(S.pts) });
-  return q.gap != null && q.ok ? Math.max(1, Math.round(q.gap)) : null;
+// How far the walls miss each other if every corner is 90 degrees, in mm. Null when that can't be worked out.
+function squareGap() {
+  if (!G.canBeSquare(S.pts)) return null;
+  const { gap } = G.square(S.pts, Object.fromEntries(Object.entries(S.meas).filter(([k]) => G.isWall(k, n()))), { ...tools(), turns: G.squareTurns(S.pts) });
+  return gap == null ? null : Math.max(1, Math.round(gap));
 }
+const drawnSquare = () => S.pts.every((_, i) => { const a = G.angle(S.pts, i) * 180 / Math.PI; return Math.abs(a - (a > 180 ? 270 : 90)) <= 30; });
+const span = mm => mm < 100 ? mm + ' mm' : mm < 1000 ? Math.round(mm / 10) + ' cm' : (mm / 1000).toFixed(1) + ' m';
 // Three measured walls already fix a triangle.
 const cornersOpen = () => n() > 3 || walls().some(k => !(k in S.meas));
 
@@ -166,7 +168,8 @@ function render() {
   }
   if (S.step === 'corners') {
     const ok = G.canBeSquare(S.pts), c = G.pickDiagonals(sol.P, [], S.skip).length;
-    const fits = squareFit(), sq = btn('corners:square', `<b>${fits ? 'Yes, all corners are 90°' : 'All corners are 90°'}</b><span>${ok ? 'Nothing more to measure' : 'Not possible with the shape you drew'}</span>`, fits ? 'b pick go' : 'b pick', ok ? '' : 'disabled');
+    // Over 10 cm is more than reading errors or a slightly crooked corner explain.
+    const gap = squareGap(), fits = gap != null && gap <= 15 && drawnSquare() ? gap : null, no = !ok || gap > 100, sq = btn('corners:square', `<b>${fits ? 'Yes, all corners are 90°' : 'All corners are 90°'}</b><span>${!ok ? 'Not possible with the shape you drew' : gap > 15 ? `Your walls would miss each other by ${span(gap)}` : 'Nothing more to measure'}</span>`, fits ? 'b pick go' : 'b pick', no ? 'disabled' : '');
     panel.innerHTML = `${fits ? `<h1>Are all corners 90°?</h1><p>It looks like it: your walls close to within ${fits} mm that way. A room that leans can close too, so measure if you’re not sure.</p>${sq}` : '<h1>How do you want to measure the corners?</h1>'}
       ${c ? btn('corners:diag', `<b>Measure diagonals</b><span>Most exact. ${c === 1 ? 'One measurement' : c + ' measurements'} across the room.</span>`, 'b pick') : ''}
       ${btn('corners:angle', '<b>Type in the angles</b><span>With an angle finder, one corner at a time</span>', 'b pick')}
