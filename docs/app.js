@@ -360,11 +360,11 @@ const lift = e => {
 cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
 
 // ---------- pictures ----------
-let C = {}, W = 0, H = 0;
+let C = {}, W = 0, H = 0, DPR = 1;
 const FONT = 'Figtree, system-ui, sans-serif', ease = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 function colours() {
   const probe = document.createElement('i'); document.body.append(probe);
-  for (const c of ['bg', 'ink', 'soft', 'floor', 'wall', 'line', 'red', 'body']) { probe.style.color = `var(--${c})`; C[c] = getComputedStyle(probe).color; }
+  for (const c of ['bg', 'ink', 'soft', 'floor', 'wall', 'line', 'red', 'body', 'case', 'side', 'edge', 'glass', 'shade', 'left', 'back', 'ground', 'done']) { probe.style.color = `var(--${c})`; C[c] = getComputedStyle(probe).color; }
   probe.remove(); dirty = true;
 }
 const line = (ps, close) => { ctx.beginPath(); ps.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); if (close) ctx.closePath(); };
@@ -375,22 +375,73 @@ const disc = (p, r, fill, stroke, w = 2) => { ctx.beginPath(); ctx.arc(p[0], p[1
 const tag = (i, p, hot) => { disc(p, 12, hot ? C.red : C.bg, hot ? null : C.ink, 1.5); text(L(i), p[0], p[1] + .5, 13, hot ? C.bg : C.ink); };
 const box = P => { const X = P.map(p => p[0]), Y = P.map(p => p[1]); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
 
-// The laser as a solid. at = middle of its bottom edge, u = the way it points.
-function solid(pr, at, u, w, l, h, press = 0, hotEdge = false, side = 0) {
-  const N = [-u[1], u[0]], q = (x, y, z) => pr(G.add(G.add(at, u, x), N, y), z);
-  const f = [[0, -w / 2], [l, -w / 2], [l, w / 2], [0, w / 2]], out = [[-N[0], -N[1]], u, N, [-u[0], -u[1]]];
-  f.forEach((a, i) => { const b = f[(i + 1) % 4]; if (out[i][1] > .02) paint([q(...a, 0), q(...b, 0), q(...b, h), q(...a, h)], hotEdge && i === 3 ? C.red : C.line, C.ink, 2); });
-  paint(f.map(a => q(...a, h)), C.body, C.ink, 2);
-  const r = (x1, x2, y) => [q(x1 * l, -y * w, h), q(x2 * l, -y * w, h), q(x2 * l, y * w, h), q(x1 * l, y * w, h)];
-  if (side) { // screen faces sideways: draw it on that side if we can see it, else as a dark edge
-    const y = side * w / 2, f2 = (a, b2, lo, hi) => [q(a * l, y, h * lo), q(b2 * l, y, h * lo), q(b2 * l, y, h * hi), q(a * l, y, h * hi)];
-    if (N[1] * side > .15) { paint(f2(.5, .86, .18, .82), '#14182a'); const o = []; for (let i = 0; i < 18; i++) o.push(q(l * (.26 + Math.cos(i / 9 * Math.PI) * .09), y, h * (.5 + Math.sin(i / 9 * Math.PI) * .24))); paint(o, C.red, '#14182a', 1.5); }
-    else { paint([q(l * .5, y, h), q(l * .86, y, h)], null, '#14182a', 5); paint([q(l * .2, y, h), q(l * .32, y, h)], null, C.red, 6); }
-    return { button: q(l * .26, y, h * .6), nose: q(l, 0, h * .55), back: q(0, 0, h) };
+// Soft shapes: light and shadow instead of outlines. Plain canvas, so it stays light on a phone.
+// A blurred shadow of a shape, without the shape itself.
+function shadow(ps, blur, dx = 0, dy = 0, col = C.shade) {
+  ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = blur * DPR; ctx.shadowOffsetX = (5000 + dx) * DPR; ctx.shadowOffsetY = dy * DPR;
+  line(ps.map(p => [p[0] - 5000, p[1]]), true); ctx.fillStyle = '#000'; ctx.fill(); ctx.restore();
+}
+// A colour part of the way between two others.
+const blend = (a, b, k) => { const n = c => c.match(/[\d.]+/g).map(Number), x = n(a), y = n(b); return `rgb(${[0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * k)).join(',')})`; };
+const ring = (p, r) => Array.from({ length: 32 }, (_, i) => [p[0] + Math.cos(i / 16 * Math.PI) * r, p[1] + Math.sin(i / 16 * Math.PI) * r]);
+function glow(a, b, w = 2.5) { ctx.globalAlpha = .16; paint([a, b], null, C.red, w * 3.4); ctx.globalAlpha = 1; paint([a, b], null, C.red, w); }
+function redDot(p, r = 5) {
+  const g = ctx.createRadialGradient(...p, 0, ...p, r * 4); g.addColorStop(0, '#ff3a2e99'); g.addColorStop(1, '#ff3a2e00');
+  disc(p, r * 4, g); disc(p, r, C.red); disc(p, r * .35, '#ff9a92');
+}
+const pin = (i, p, hot) => { shadow(ring(p, 11), 7, 0, 2); disc(p, 12, hot ? C.red : C.bg); text(L(i), p[0], p[1] + .5, 13, hot ? C.bg : C.ink); };
+
+// The laser as a solid. at = middle of its bottom edge, u = the way it points. pr can be any projection.
+function solid(pr, at, u, w, l, h, o = {}) {
+  const N = [-u[1], u[0]], q = (x, y, z = h) => pr(G.add(G.add(at, u, x), N, y), z), side = o.side || 0;
+  const area = ps => ps.reduce((a, p, i) => { const b = ps[(i + 1) % ps.length]; return a + p[0] * b[1] - p[1] * b[0]; }, 0);
+  const block = (x1, x2, y1, y2, r) => [[x2 - r, y1 + r, -90], [x2 - r, y2 - r, 0], [x1 + r, y2 - r, 90], [x1 + r, y1 + r, 180]].flatMap(([x, y, a]) => [0, 1, 2, 3, 4].map(i => { const b = (a + i * 22.5) * Math.PI / 180; return [x + Math.cos(b) * r, y + Math.sin(b) * r]; }));
+  const R = Math.min(w, l) * .13, foot = block(0, l, -w / 2, w / 2, R), top = foot.map(p => q(...p)), turn = Math.sign(area(top)), low = foot.map(p => q(...p, 0));
+  const size = Math.sqrt(Math.abs(area(top)) / 2);
+  if (!o.bare) { shadow(low, size * .22, -size * .03, size * .05); shadow(low, size * .06, 0, 1); }
+  if (h) foot.forEach((a, i) => {
+    const k = (i + 1) % foot.length, f = [top[k], top[i], low[i], low[k]]; if (area(f) * turn <= .01) return;
+    const d = G.unit(G.sub(low[k], low[i])), tone = blend(C.side, C.edge, Math.max(0, -d[1] * turn) * .22); paint(f, tone, tone, .8);
+  });
+  if (o.hot) paint([q(0, -w / 2 + R, 0), q(0, w / 2 - R, 0)], null, C.red, 4);
+  // The rounded rim catches a little light, in steps small enough to look smooth.
+  for (let i = 0; i < 4; i++) { const b = R * .13 * i; paint(block(b, l - b, -w / 2 + b, w / 2 - b, R).map(p => q(...p)), blend(C.case, C.edge, [.35, .55, .25, 0][i])); }
+  const round = (x, y, r, z = h) => Array.from({ length: 28 }, (_, i) => q(x + Math.cos(i / 14 * Math.PI) * r, y + Math.sin(i / 14 * Math.PI) * r, z));
+  if (o.tape) { paint(round(l / 2, 0, w * .33), C.side); paint(round(l / 2, 0, w * .29), C.edge); return { button: q(l / 2, 0), nose: q(l, 0, h * .5) }; }
+  const lamp = down => { ctx.globalAlpha = down * .55; return '#ffffff'; }, press = o.press || 0;
+  if (side) { // the screen faces sideways: on that side if we can see it, else as a lit edge
+    const y = side * w / 2, on = (x, z) => q(x * l, y, z * h), wall = [on(.2, 1), on(.8, 1), on(.8, 0), on(.2, 0)], seen = h && Math.abs(area(wall)) > 8 && area(wall) * turn * -side > 0;
+    if (seen) {
+      paint([on(.52, .8), on(.86, .8), on(.86, .2), on(.52, .2)], C.glass); const oval = r => Array.from({ length: 24 }, (_, i) => on(.27 + Math.cos(i / 12 * Math.PI) * r, .5 + Math.sin(i / 12 * Math.PI) * r * l / h));
+      const k = Math.min(.09, h / l * .34); paint(oval(k), C.edge); if (press) { paint(oval(k), lamp(press)); ctx.globalAlpha = 1; }
+    } else { const e = y * .9; paint([q(l * .52, e), q(l * .86, e)], null, C.glass, 4); paint([q(l * .2, e), q(l * .34, e)], null, C.edge, 4); }
+    return { button: seen ? on(.27, .5) : q(l * .27, y), nose: q(l, 0, h * .5) };
   }
-  paint(r(.5, .86, .34), '#14182a');
-  const b = []; for (let i = 0; i < 18; i++) b.push(q(l * .26 + Math.cos(i / 9 * Math.PI) * w * .24, Math.sin(i / 9 * Math.PI) * w * .24, h)); paint(b, C.red, '#14182a', 1.5);
-  return { button: q(l * .26, 0, h), nose: q(l, 0, h * .55), back: q(0, 0, h) };
+  const s1 = l * .57, s2 = l * .87, sw = Math.min(w * .35, l * .3); paint(block(s1, s2, -sw, sw, sw * .14).map(p => q(...p)), C.glass);
+  // A reading on the screen, lying flat on the laser.
+  const c = q((s1 + s2) / 2, 0), ex = G.sub(q((s1 + s2) / 2, 1), c), ey = G.sub(q((s1 + s2) / 2 - 1, 0), c), dir = ex[0] < 0 ? -1 : 1;
+  if (o.read && Math.hypot(...ex) * sw > 9) { ctx.save(); ctx.transform(ex[0] * dir, ex[1] * dir, ey[0], ey[1], c[0], c[1]); ctx.scale(sw / 40, sw / 40); ctx.globalAlpha = o.read; text(o.said || '3.482', 0, 0, 25, '#dfe8ff', 600); ctx.restore(); }
+  const bx = l * .3, br = Math.min(w * .24, l * .13); paint(round(bx, 0, br * 1.1), C.side); paint(round(bx, 0, br), C.edge); ctx.globalAlpha = .45; paint(round(bx, 0, br * .9), C.case); ctx.globalAlpha = 1;
+  if (press) { paint(round(bx, 0, br), lamp(press)); ctx.globalAlpha = 1; }
+  return { button: q(bx, 0), nose: q(l, 0, h * .5) };
+}
+
+// A corner of a room in perspective, with the laser lying in it. Used where you choose how to measure.
+function drawScene(t) {
+  const eye = [7.5, -13.5, 15.5], sub = (a, b) => a.map((v, i) => v - b[i]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const f = [-.3066, .7734, -.5547], r = [.9296, .3685, 0], up = [-.2044, .5157, .8319], m = Math.min(H * .5, W * .74);
+  const pr = (p, z = 0) => { const v = sub([p[0], p[1], z], eye), d = dot(v, f); return [W / 2 + dot(v, r) / d * 2.05 * m, H * .5 - dot(v, up) / d * 2.05 * m]; };
+  const X = -6.5, Y = 17, c = pr([X, Y]), a = pr([X, -9]), b = pr([30, Y]), top = [c[0] + (pr([X, Y], 8)[0] - c[0]) * c[1] / (c[1] - pr([X, Y], 8)[1]), 0];
+  ctx.fillStyle = C.ground; ctx.fillRect(0, 0, W, H);
+  // Walls get darker towards the floor and the corner.
+  const wall = (ps, e1, e2, col) => {
+    paint(ps, col); const d = G.unit(G.sub(e2, e1)), n = d[0] > 0 ? [d[1], -d[0]] : [-d[1], d[0]], g = ctx.createLinearGradient(...e1, ...G.add(e1, n, 46)); g.addColorStop(0, C.shade); g.addColorStop(1, 'transparent'); ctx.globalAlpha = .45; paint(ps, g); ctx.globalAlpha = 1;
+  };
+  wall([c, a, [-99, Math.max(a[1], c[1])], [-99, -9], top], c, a, C.left); wall([c, b, [W + 99, b[1]], [W + 99, -9], top], c, b, C.back);
+  const g = ctx.createLinearGradient(c[0], 0, c[0] + 60, 0); g.addColorStop(0, C.shade); g.addColorStop(1, 'transparent'); ctx.globalAlpha = .4; paint([c, b, [W + 99, b[1]], [W + 99, -9], top], g); ctx.globalAlpha = 1;
+  const beam = ease((t - .5) / .6), lie = [pr, [0, 0], [0, 1], 3.5, 8, 2.1], look = { read: ease((t - 1.3) / .3), press: ease((t - .1) / .2) * (1 - ease((t - .45) / .3)) }, o = solid(...lie, look), end = pr([0, Y], 1.05);
+  if (beam > 0) { if (beam >= 1) redDot(end, 4); glow(o.nose, G.add(o.nose, G.sub(end, o.nose), beam)); solid(...lie, { ...look, bare: true }); } // the beam starts at the far end
+  const fade = ctx.createLinearGradient(0, 0, 0, H * .24); fade.addColorStop(0, C.bg); fade.addColorStop(1, C.bg.replace(/^rgb\((.*)\)$/, 'rgba($1, 0)')); ctx.fillStyle = fade; ctx.fillRect(0, 0, W, H * .24);
 }
 function finger(p, down) {
   const y = p[1] - (1 - down) * 26;
@@ -418,17 +469,17 @@ function drawDraw(t) {
 function drawTool(t) {
   if (still.matches) t = 2;
   const q = S.sheet?.view === 'edit' ? S.sheet.draft : null, ask = !q && asking(), T = q ? { w: +q.w, h: +q.t, l: +q.l, ref: 'back' } : ask ? { w: 35, h: 21, l: 80, ref: 'back' } : held();
+  if (ask) return drawScene(still.matches ? 5 : t % 6);
   const tape = !q && !ask && T.kind === 'tape', c = (v, a, b, d) => Math.max(a, Math.min(b, v || d));
   const w = tape ? 60 : c(T.w, 5, 150, 40), l = tape ? 60 : c(T.l, 20, 400, 90), h = tape ? 24 : c(T.h, 5, 150, 22);
   // On a phone the pop-up covers part of the drawing, so stay above it.
   const free = q && innerWidth < 820 ? Math.min(H, innerHeight - sheet.offsetHeight - stage.getBoundingClientRect().top) : H;
   const k = Math.min((free - 84) / (l * .8 + h * .55), (W - 190) / w, 3.4), top = free / 2 - 8 - (l * .8 + h * .55) * k / 2 + h * .55 * k;
   const pr = (p, z) => [W / 2 + p[0] * k, top + (l + p[1]) * k * .8 - z * k * .55], u = [0, -1];
-  if (!tape) { const y = pr([0, -l], h * .5)[1], b = ask ? ease((t % 3) / .8) : 1; paint([[W / 2, y], [W / 2, y * (1 - b)]], null, C.red, 3); }
+  if (!tape) glow([W / 2, pr([0, -l], h * .5)[1]], [W / 2, -9]);
   // While setting up, point at the size being typed. Otherwise show the edge that goes in the corner.
   const at = q ? (dim || ['w', 't', 'l'][Math.floor(t / 1.8) % 3]) : 'w';
-  solid(pr, [0, 0], u, w, l, h, 0, !ask && !tape && at === 'w', T.side ? 1 : 0);
-  if (ask) return;
+  solid(pr, [0, 0], u, w, l, h, { hot: !tape && at === 'w', side: T.side ? 1 : 0, tape, read: 1, said: '0.000' });
   if (tape) { const a = pr([0, -l * .3], h), b = [W - 26, a[1]]; paint([a, b], null, C.red, 5); for (let x = a[0] + 40; x < b[0]; x += 14) paint([[x, a[1]], [x, a[1] + 8]], null, C.ink, 1.5); return; }
   const col = d => at === d ? C.red : C.soft, mm = v => (v > 0 ? +v : '?') + ' mm';
   const a = pr([-w / 2, 0], 0), b = pr([w / 2, 0], 0), y = a[1] + 14;
@@ -453,11 +504,14 @@ function drawMeasure(t) {
   const left = 22, right = W - R * 2 - 34, k = Math.min((right - left - 20) / rw, (H - 58) / (rh * .74 + up * .6));
   const ox = left + 8 + (right - left - rw * k) / 2 - B[0] * k, oy = (H + up * .6 * k - rh * .74 * k) / 2 - B[1] * .74 * k;
   const pr = (p, z = 0) => [ox + p[0] * k, oy + p[1] * k * .74 - z * k * .6];
-  paint(P.map(p => pr(p)), C.floor);
+  paint(P.map(p => pr(p)), C.ground);
   const E = P.map((p, a) => { const q = P[(a + 1) % n()], d = G.unit(G.sub(q, p)); return { a, p, q, face: d[0], mid: p[1] + q[1], k: G.key(a, (a + 1) % n()) }; }).sort((x, y) => x.mid - y.mid);
-  for (const e of E) if (e.face > .05) paint([pr(e.p), pr(e.q), pr(e.q, up), pr(e.p, up)], C.wall, C.ink, 1.5);
+  for (const e of E) if (e.face > .05) {
+    const f = [pr(e.p), pr(e.q), pr(e.q, up), pr(e.p, up)], g = ctx.createLinearGradient(0, Math.max(f[0][1], f[1][1]), 0, Math.min(f[2][1], f[3][1])); g.addColorStop(0, C.shade); g.addColorStop(1, 'transparent');
+    paint(f, e.q[1] < e.p[1] ? C.left : C.back, C.left, 1); ctx.globalAlpha = .5; paint(f, g); ctx.globalAlpha = 1;
+  }
   for (const k2 in S.meas) if (!G.isWall(k2, n())) { const [a, b] = G.ends(k2); paint([pr(P[a]), pr(P[b])], null, C.soft, 1.5); }
-  for (const e of E) { const done = e.k in S.meas; ctx.setLineDash(done ? [] : [6, 5]); paint([pr(e.p), pr(e.q)], null, done ? C.ink : C.soft, done ? 4 : 2); } ctx.setLineDash([]);
+  for (const e of E) { const done = e.k in S.meas; paint([pr(e.p), pr(e.q)], null, done ? C.done : C.line, done ? 4 : 2.5); }
   if (S.cur) { ctx.setLineDash([3, 6]); paint([pr(P[i]), pr(P[j])], null, C.red, 2); ctx.setLineDash([]); }
   // The laser, much larger than life.
   const len = G.dist(P[i], P[j]), big = Math.min(Math.min(rw, rh) * .2, Math.max(len * .45, 26 / k)), w = tape ? big * .5 : big * Math.min(1, Math.max(.2, T.w / T.l)), h = tape ? w * .5 : big * Math.min(1, Math.max(.2, T.h / T.l));
@@ -483,42 +537,41 @@ function drawMeasure(t) {
     return best < 1e9 ? G.add(o, u, best) : P[j];
   };
   const spotAt = land(), tgt = pr(spotAt, h * .55);
-  if (!tape && G.reflex(P, j)) { const c = G.add(P[j], s.u, big * .06), v = wall ? [IN[0] * far(T.e1 || 50) * 1.4, IN[1] * far(T.e1 || 50) * 1.4] : [-s.u[1] * big * .3, s.u[0] * big * .3]; paint([pr(G.add(c, v)), pr(G.add(c, v, -1)), pr(G.add(c, v, -1), up * .9), pr(G.add(c, v), up * .9)], C.bg, C.ink, 2); }
-  const wayBack = u[1] < -.2, draw = () => solid(pr, at, u, w, tape ? w : big, h, 0, false, out);
-  let o; const ray = () => { if (beam > 0) { const e = G.add(o.nose, G.sub(tgt, o.nose), beam); paint([o.nose, e], null, C.red, 3); if (beam >= 1) { if (hit) { const z = still.matches ? 0 : (t * 1.5) % 1; ctx.globalAlpha = 1 - z; disc(tgt, 4 + z * 12, null, C.red, 2); ctx.globalAlpha = 1; } disc(tgt, 5, C.red); } } };
-  o = draw(); ray(); if (wayBack) draw();
+  if (!tape && G.reflex(P, j)) { const c = G.add(P[j], s.u, big * .06), v = wall ? [IN[0] * far(T.e1 || 50) * 1.4, IN[1] * far(T.e1 || 50) * 1.4] : [-s.u[1] * big * .3, s.u[0] * big * .3]; paint([pr(G.add(c, v)), pr(G.add(c, v, -1)), pr(G.add(c, v, -1), up * .9), pr(G.add(c, v), up * .9)], C.bg, C.line, 1); }
+  const wayBack = u[1] < -.2, draw = bare => solid(pr, at, u, w, tape ? w : big, h, { side: out, tape, bare, press: still.matches ? 0 : down });
+  let o; const ray = () => { if (beam > 0) { const e = G.add(o.nose, G.sub(tgt, o.nose), beam); glow(o.nose, e); if (beam >= 1) { if (hit) { const z = still.matches ? 0 : (t * 1.5) % 1; ctx.globalAlpha = 1 - z; disc(tgt, 4 + z * 12, null, C.red, 2); ctx.globalAlpha = 1; } redDot(tgt, 4.5); } } };
+  o = draw(); ray(); if (wayBack) draw(true);
+  if (down > 0 && !tape && !still.matches) { ctx.globalAlpha = 1 - down * .6; disc(o.button, 5 + down * 13, null, C.done, 2.5); ctx.globalAlpha = 1; }
   const tags = P.map((p, a) => {
     const q = P[(a + 1) % n()], b = P[(a + n() - 1) % n()], m = Math.atan2(q[1] - p[1], q[0] - p[0]) + G.angle(P, a) / 2, d = [-Math.cos(m), -Math.sin(m)];
     const back = d[1] < 0 && (q[0] - p[0] > .05 * G.dist(p, q) || p[0] - b[0] > .05 * G.dist(p, b)), o = pr(p, back && !G.reflex(P, a) ? up : 0);
     return [o[0] + d[0] * 17, o[1] + d[1] * 17];
   });
-  tags.forEach((q, a) => { if (a !== i && a !== j && G.dist(q, tags[i]) > 23 && G.dist(q, tags[j]) > 23) tag(a, q); }); tag(i, tags[i], true); tag(j, tags[j], true);
-  if (!tape && (down > 0 || (t > 3.8 && t < 5)) && !still.matches) finger(o.button, down);
+  tags.forEach((q, a) => { if (a !== i && a !== j && G.dist(q, tags[i]) > 23 && G.dist(q, tags[j]) > 23) pin(a, q); }); pin(i, tags[i], true); pin(j, tags[j], true);
   // Magnifiers: the laser in its corner, and the dot arriving in the other one.
   const cx = W - R - 14, two = !tape, gapY = R * 2 + 26, top = two && pr(P[j])[1] < pr(P[i])[1] ? 1 : 0;
   const cy1 = two ? H / 2 - 10 + (top ? gapY / 2 : -gapY / 2) : H / 2 - 12, cy2 = H / 2 - 10 + (top ? -gapY / 2 : gapY / 2);
   const lens = (c, cy, inner) => {
     const tail = pr(P[c]), a0 = Math.atan2(tail[1] - cy, tail[0] - cx), e = q => [cx + Math.cos(a0 + q) * R, cy + Math.sin(a0 + q) * R];
-    if (G.dist(tail, [cx, cy]) > R + 20) { ctx.globalAlpha = .4; paint([e(-.3), tail, e(.3)], null, C.ink, 1.5); ctx.globalAlpha = 1; }
-    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.clip(); ctx.fillStyle = C.line; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); inner(); ctx.restore(); disc([cx, cy], R, null, C.ink, 3);
+    if (G.dist(tail, [cx, cy]) > R + 20) { ctx.globalAlpha = .08; paint([e(-.5), tail, e(.5)], C.done); ctx.globalAlpha = 1; }
+    shadow(ring([cx, cy], R), 14, 0, 4);
+    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.clip(); ctx.fillStyle = C.line; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); inner(); ctx.restore(); disc([cx, cy], R, null, C.bg, 4);
   };
   const corner = (c, v) => {
     const V = P[c], d1 = G.sub(P[(c + 1) % n()], V), st = Math.atan2(d1[1], d1[0]), th = G.angle(P, c), fan = [v(V)];
     for (let a = 0; a <= 24; a++) fan.push(v(G.add(V, [Math.cos(st + th * a / 24), Math.sin(st + th * a / 24)], 2000)));
-    paint(fan, C.bg, C.ink, 4);
+    paint(fan, C.ground); ctx.save(); line(fan, true); ctx.clip(); // the walls throw a soft shadow on the floor
+    ctx.shadowColor = C.shade; ctx.shadowBlur = 16 * DPR; ctx.shadowOffsetX = 5000 * DPR; paint([...fan, fan[0]].map(p => [p[0] - 5000, p[1]]), null, '#000', 12); ctx.restore();
   };
   const tw = tape ? 40 : Math.max(5, Math.min(150, T.w)), tl = tape ? 40 : Math.max(20, Math.min(400, T.l)), z = R * 2 / (tl * 1.35 + tw * .5), E1 = T.e1 == null ? null : Math.min(T.e1, 62), E2 = Math.min(T.e2 ?? 0, 46), g = tape ? G.seat(P, i, j, 1) : place(tw, E1 ?? 0, E2);
   lens(i, cy1, () => {
     const real = tape ? g.u : spin(G.unit(G.sub(g.dot, g.at)), off), mid = wall && !tape && E1 != null ? G.add(G.add(P[i], g.u, tl * .3), IN, E1 * .62) : G.add(g.at, g.u, tl * .36), v = p => [cx + (p[0] - mid[0]) * z, cy1 + (p[1] - mid[1]) * z];
     corner(i, v);
-    if (tape) return paint([v(P[i]), v(G.add(P[i], g.u, 500))], null, C.red, 6);
+    if (tape) return paint([v(P[i]), v(G.add(P[i], g.u, 500))], null, C.red, 5);
     // Turn about whichever bottom corner is resting in the room's corner.
     const N = [-g.u[1], g.u[0]], side = wall ? (E1 == null ? -inward : G.angle(P, i) < Math.PI / 2 ? inward : -inward) : 0, pivot = G.add(g.at, N, side * tw / 2), rear = G.add(G.add(pivot, [-real[1], real[0]], -side * tw / 2), g.u, 60 * (1 - seatT)), p = v(rear);
-    if (beam > 0) paint([p, v(G.add(rear, real, tl + 400 * beam))], null, C.red, 3);
-    ctx.save(); ctx.translate(...p); ctx.rotate(Math.atan2(real[1], real[0])); ctx.beginPath(); ctx.roundRect(0, -tw * z / 2, tl * z, tw * z, 3); ctx.fillStyle = C.body; ctx.fill(); ctx.strokeStyle = '#14182a'; ctx.lineWidth = 2.5; ctx.stroke();
-    ctx.fillStyle = '#14182a';
-    if (out) { const y = out * tw * z / 2; ctx.fillRect(tl * z * .5, y - 3, tl * z * .36, 6); ctx.fillStyle = C.red; ctx.fillRect(tl * z * .2, y - 4, tl * z * .12, 8); }
-    else { ctx.fillRect(tl * z * .5, -tw * z * .33, tl * z * .36, tw * z * .66); disc([tl * z * .26, 0], tw * z * .22, C.red); } ctx.restore();
+    if (beam > 0) glow(p, v(G.add(rear, real, tl + 400 * beam)));
+    solid(v, rear, real, tw, tl, 0, { side: out, press: still.matches ? 0 : down });
     if (seatT >= 1) (wall ? [pivot] : g.near ? [G.add(g.at, N, tw / 2), G.add(g.at, N, -tw / 2)] : [g.at]).forEach(q => disc(v(q), 5, C.red, C.bg, 1.5));
   });
   const cap = (s, y) => text(s, Math.min(cx, W - 62), y, 13, C.ink, 600);
@@ -527,9 +580,9 @@ function drawMeasure(t) {
     lens(j, cy2, () => {
       const V = P[j], m = Math.atan2(...G.sub(P[(j + 1) % n()], V).reverse()) + G.angle(P, j) / 2, zz = R / 90, mid = G.add(V, [Math.cos(m), Math.sin(m)], 38), v = p => [cx + (p[0] - mid[0]) * zz, cy2 + (p[1] - mid[1]) * zz];
       corner(j, v);
-      if (G.reflex(P, j)) { const a = wall ? G.add(V, dw, 3) : G.add(V, [-u[1], u[0]], -45), b = wall ? G.add(a, IN, 85) : G.add(V, [-u[1], u[0]], 45); paint([v(a), v(b)], null, C.ink, 9); paint([v(a), v(b)], null, C.body, 5); }
+      if (G.reflex(P, j)) { const a = wall ? G.add(V, dw, 3) : G.add(V, [-u[1], u[0]], -45), b = wall ? G.add(a, IN, 85) : G.add(V, [-u[1], u[0]], 45); paint([v(a), v(b)], null, C.shade, 10); paint([v(a), v(b)], null, C.bg, 6); }
       const goal = G.sub(g.dot, V), miss = G.sub(spotAt, s.dot), dd = Math.hypot(...miss), q = v(G.add(G.add(V, goal), G.unit(miss), Math.min(dd * .25, 40)));
-      if (beam >= 1) { paint([G.add(q, u, -R * 3), q], null, C.red, 3); disc(q, 6, C.red); if (hit) disc(q, 12, null, C.red, 2.5); }
+      if (beam >= 1) { glow(G.add(q, u, -R * 3), q); redDot(q, 5.5); }
     });
     cap(!hit ? `Turn towards ${L(j)}` : !wall ? `Dot in ${L(j)}` : G.reflex(P, j) ? `Card at ${L(j)}` : T.e2 === T.e1 ? `Dot near ${L(j)}` : `Dot beside ${L(j)}`, cy2 + R + 13);
   }
@@ -550,10 +603,10 @@ function drawResult() {
   P.forEach((p, i) => tag(i, pr(p)));
 }
 
-let lastDraw = 0;
+let lastDraw = 0, sharp = 2.5, slow = 0; // slow counts late frames, so a phone that can't keep up gets a less sharp drawing
 function frame(now) {
   requestAnimationFrame(frame);
-  const w = stage.clientWidth, h = stage.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2.5);
+  const w = stage.clientWidth, h = stage.clientHeight, dpr = Math.min(devicePixelRatio || 1, sharp);
   if (w !== W || h !== H || cv.width !== Math.round(w * dpr)) { W = w; H = h; cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); dirty = true; }
   let moving = false;
   if (sol) {
@@ -561,9 +614,12 @@ function frame(now) {
     if (still.matches) shown = sol.P.map(p => [...p]);
     else shown = shown.map((p, i) => { const d = G.sub(sol.P[i], p); if (Math.hypot(...d) > 1) moving = true; return G.add(p, d, .1); });
   }
-  const live = !still.matches && (S.step === 'measure' || S.step === 'tool' || (S.step === 'draw' && n() < 3 && !path));
+  // The scene on the tool screen stands still after the first moments of each round.
+  const rest = S.step === 'tool' && !S.sheet && asking() && ((now - t0) / 1000 % 6) > 1.8;
+  const live = !still.matches && (S.step === 'measure' || (S.step === 'tool' && !rest) || (S.step === 'draw' && n() < 3 && !path));
   if (!dirty && !live && !moving || now - lastDraw < 15 || W < 40 || H < 40) return;
-  lastDraw = now; dirty = false;
+  const gap = now - lastDraw; if (live && gap < 250) { slow = Math.max(0, slow + (gap > 30 ? 1 : -1)); if (slow > 45 && sharp > 1.5) { sharp = 1.5; slow = 0; } }
+  lastDraw = now; dirty = false; DPR = dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.lineJoin = ctx.lineCap = 'round';
   const t = (now - t0) / 1000;
   if (S.step === 'draw') drawDraw(Math.max(0, t)); else if (S.step === 'tool') drawTool(Math.max(0, t));
