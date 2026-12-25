@@ -38,12 +38,9 @@ function dir(k) {
 function method(k) {
   const t = held(), [i, j] = dir(k); if (t.kind === 'tape') return t;
   if (!G.isWall(k, n())) return { ...t, from: i };
-  const P = sol.P, w = c => G.dist(P[c], P[(c + 1) % n()]), i2 = j === (i + 1) % n() ? (i + n() - 1) % n() : i, j2 = j === (i + 1) % n() ? j : (j + n() - 1) % n();
-  // Stay on the neighbouring walls, even when one is only a short chimney side.
-  const room = Math.min(G.reflex(S.pts, i) ? 1e9 : w(i2), G.reflex(S.pts, j) ? 1e9 : w(j2)) * .5;
-  const e = Math.max(20, Math.min(80, Math.round(room / 10) * 10)); // what "near the corner" usually comes to
-  const corner = slant(i) > .2 && !G.reflex(S.pts, i);
-  return { ...t, loose: true, from: i, e1: corner ? null : e, e2: corner || slant(j) > .2 && !G.reflex(S.pts, j) ? 15 : e };
+  // Every wall the same way: in the corner, lying along the wall, with the dot right beside the far corner.
+  // Tight in the corner, a slanted wall there hardly changes the reading. (e1 null = touching, see geometry.js.)
+  return { ...t, loose: true, from: i, e1: null, e2: 15 };
 }
 // Made-up room for trying the flow. The sketch is deliberately a poor likeness of it.
 const TRUE = [[0, 0], [4230, 60], [4150, 2700], [2950, 3640], [-90, 3520]];
@@ -184,8 +181,8 @@ function render() {
     const [a, b] = dir(S.cur), M = method(S.cur), wall = G.isWall(S.cur, n()), tape = S.tool.kind === 'tape', side = S.tool.side ? ' (screen sideways)' : '';
     const same = S.plan.filter(k => G.isWall(k, n()) === wall), num = same.indexOf(S.cur) + 1;
     const how = tape ? `Hold the end of the tape in corner ${L(a)} and read it at ${L(b)}.`
-      : wall ? (G.reflex(S.pts, a) ? `Hold the laser${side} beside the wall, with its bottom edge level with corner ${L(a)}. ` : M.e1 == null ? `Put the laser${side} in corner ${L(a)}. ` : `Hold the bottom edge${side} against the wall near ${L(a)}. `)
-        + (G.reflex(S.pts, b) ? `Point along the wall at a card held at ${L(b)}.` : M.e2 === M.e1 ? `Point at the wall near ${L(b)}.` : `Point right beside corner ${L(b)}.`)
+      : wall ? (G.reflex(S.pts, a) ? `Lay the laser${side} along the wall, with its bottom edge level with corner ${L(a)}. ` : `Put the laser${side} in corner ${L(a)}, along the wall. `)
+        + (G.reflex(S.pts, b) ? `Point along the wall at a card held at ${L(b)}.` : `Point right beside corner ${L(b)}.`)
       : (G.seat(sol.P, a, b, M.w).side ? `Hold one bottom corner of the laser${side} against corner ${L(a)}. ` : G.reflex(sol.P, a) ? `Hold the bottom edge${side} against corner ${L(a)}. ` : `Push the laser${side} into corner ${L(a)} until both bottom corners touch. `) + (G.reflex(sol.P, b) && !G.needsCard(sol.P, a, b) ? `Turn it until the dot lands on the wall right beside corner ${L(b)}.` : `Turn it until the dot lands in corner ${L(b)}.`);
     const redoing = S.redoing === S.cur, linked = S.tool.link && Laser.state === 'on';
     const card = !tape && !wall && G.needsCard(sol.P, a, b) ? ` Hold a card at ${L(b)} to aim at.` : wall && !tape && num === 1 ? ' Red streak along the wall? Move away from it a little.' : '';
@@ -550,8 +547,8 @@ function drawMeasure(t) {
   const seatT = ease(t / 1.2), beam = ease((t - 1.3) / .4), turn = ease((t - 2.4) / 1.3), down = ease((t - 4) / .3) * (1 - ease((t - 4.6) / .4)), hit = turn >= 1;
   // The room, tipped back a little so the walls stand up.
   const R = tape ? Math.max(46, Math.min(84, W * .17, H * .27)) : Math.max(44, Math.min(84, W * .17, (H - 64) / 4)), B = box(P), rw = B[2] - B[0], rh = B[3] - B[1], up = Math.min(rw, rh) * .16;
-  const left = 22, right = W - R * 2 - 34, k = Math.min((right - left - 20) / rw, (H - 58) / (rh * .74 + up * .6));
-  const ox = left + 8 + (right - left - rw * k) / 2 - B[0] * k, oy = (H + up * .6 * k - rh * .74 * k) / 2 - B[1] * .74 * k;
+  const left = 22, right = W - R * 2 - 34, k = Math.min((right - left - 34) / rw, (H - 58) / (rh * .74 + up * .6));
+  const ox = left + (right - left - rw * k) / 2 - B[0] * k, oy = (H + up * .6 * k - rh * .74 * k) / 2 - B[1] * .74 * k;
   const pr = (p, z = 0) => [ox + p[0] * k, oy + p[1] * k * .74 - z * k * .6];
   paint(P.map(p => pr(p)), C.ground);
   const E = P.map((p, a) => { const q = P[(a + 1) % n()], d = G.unit(G.sub(q, p)); return { a, p, q, face: d[0], mid: p[1] + q[1], k: G.key(a, (a + 1) % n()) }; }).sort((x, y) => x.mid - y.mid);
